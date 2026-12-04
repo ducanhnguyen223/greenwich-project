@@ -47,7 +47,11 @@ Chất lượng cần được đánh giá riêng ở các bước: đủ thông
 
 ### Trạng thái repo
 
-Repo public hiện có phần giới thiệu, [hướng dẫn đóng góp](CONTRIBUTING.md) và module nhận diện loại văn bản bàn giao thiết bị với unit tests. ID/tên văn bản được kế thừa từ prototype VanBanAI local (`src/schema.ts`, commit `c4d79c1`); hàm nhận diện và tests được bổ sung riêng ở đây. Chưa có ứng dụng web, AI/RAG hay chức năng xuất tệp trong repo public; các mục phía trên vẫn là phạm vi đề xuất, không phải tính năng đã hoàn thành.
+Repo public hiện có catalog loại văn bản bàn giao, schema kiểm tra hai bên giao/nhận và danh sách thiết bị bằng TypeScript/Zod, cùng unit tests và CI. Quy tắc và ID/tên văn bản được kế thừa có kiểm tra từ prototype VanBanAI local (`src/schema.ts`, commit `c4d79c1`); hàm nhận diện và tests được bổ sung riêng ở đây.
+
+Danh sách thiết bị từ chối mã tài sản trùng sau khi chuẩn hóa Unicode NFC, khoảng trắng đầu/cuối và hoa/thường; lỗi chỉ đúng trường `asset_id` của mỗi dòng lặp sau lần đầu. Giá trị đầu ra vẫn giữ cách viết/biểu diễn Unicode người dùng nhập, ngoài bước trim đã có; không bỏ dấu hay khoảng trắng bên trong mã. Hai thiết bị cùng tên nhưng mã khác nhau vẫn được chấp nhận.
+
+Chưa có API, ứng dụng web, database, AI/RAG hay chức năng xuất tệp trong repo public; các mục phía trên vẫn là phạm vi đề xuất, không phải tính năng đã hoàn thành.
 
 ## English
 
@@ -90,7 +94,11 @@ Evaluation should separately cover information completeness, retrieval quality, 
 
 ### Repository status
 
-This public repository includes the overview, [contribution guidelines](CONTRIBUTING.md), and a device-handover document-type catalog with unit tests. Its ID/title are adapted from the local VanBanAI prototype (`src/schema.ts` at `c4d79c1`); the recognition function and tests are added here. The public repository does not yet contain a web application, AI/RAG, or file export. The sections above describe proposed scope, not completed features.
+This public repository includes a device-handover document-type catalog, TypeScript/Zod schemas for the delivering/receiving parties and equipment list, unit tests, and CI. Rules and document IDs/titles are adapted and checked from the local VanBanAI prototype (`src/schema.ts` at `c4d79c1`); the recognition function and tests are added here.
+
+Equipment validation rejects duplicate asset IDs using NFC normalization, edge trimming, and case-insensitive comparison. Errors identify the `asset_id` field of every later occurrence. Output IDs retain their case and Unicode representation apart from existing edge trimming; accents and internal whitespace are not removed. Matching equipment descriptions with different IDs remain valid.
+
+The public repository does not yet contain an API, web application, database, AI/RAG, or file export. The sections above describe proposed scope, not completed features.
 
 ### Kiểm tra local / Local checks
 
