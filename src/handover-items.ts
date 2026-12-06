@@ -10,4 +10,14 @@ export const handoverItemsSchema = z.array(z.strictObject({
   quantity: z.number().int().positive().max(100000),
   unit: text,
   condition: text,
-})).min(1).max(30);
+})).min(1).max(30).superRefine((items, ctx) => {
+  // Duplicate rule adapted from prototype src/schema.ts at c4d79c1, with array-relative paths.
+  const seen = new Set<string>();
+  items.forEach((item, index) => {
+    const key = item.asset_id.normalize('NFC').trim().toLocaleUpperCase('vi-VN');
+    if (seen.has(key)) {
+      ctx.addIssue({ code: 'custom', path: [index, 'asset_id'], message: 'Mã tài sản bị lặp' });
+    }
+    seen.add(key);
+  });
+});
