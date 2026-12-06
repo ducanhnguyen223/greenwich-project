@@ -110,6 +110,14 @@ npm run check
 npm test
 ```
 
+### Ngày bàn giao / Handover dates
+
+Module [handover-date.ts](src/handover-date.ts) kiểm tra chuỗi ngày đúng `YYYY-MM-DD` và ngày thực sự tồn tại, gồm quy tắc năm nhuận. Không tự trim, đoán định dạng, chuyển múi giờ hoặc giới hạn ngày theo hôm nay. Quy tắc được kế thừa từ prototype `src/schema.ts` tại `c4d79c1`; chưa nối vào API hoặc full handover payload.
+
+The date schema validates exact date-only strings and real calendar dates, including leap years. It preserves the supplied string and does not infer a format or impose a past/future business rule. This standalone module is adapted from the prototype; it is not an integrated handover API.
+
+Focused check: `node --test tests/handover-date.test.mjs`.
+
 ## Tài liệu tham khảo / References
 
 - Chính phủ Việt Nam, [Nghị định 30/2020/NĐ-CP về công tác văn thư](https://vanban.chinhphu.vn/default.aspx?docid=199378&pageid=27160).
