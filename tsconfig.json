@@ -3,7 +3,8 @@
     "target": "ES2022",
     "module": "NodeNext",
     "strict": true,
-    "noEmit": true
+    "noEmit": true,
+    "allowImportingTsExtensions": true
   },
   "include": ["src/**/*.ts"]
 }
