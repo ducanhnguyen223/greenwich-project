@@ -124,6 +124,16 @@ Module [handover-intent.ts](src/handover-intent.ts) chỉ nhận `internal_use`,
 
 The intent schema requires one explicit supported choice and exposes immutable Vietnamese labels. It does not guess intent, default a missing value, create obligations, or establish a legal transfer of ownership. Focused check: `node --test tests/handover-intent.test.mjs`.
 
+### Phản hồi dữ kiện / Input feedback
+
+[validateHandoverInput](src/handover-input.ts) ghép các schema hiện có thành bộ kiểm tra dữ kiện biên bản theo contract prototype `c4d79c1`. Kết quả đúng là `{ success: true, data }`; sai là `{ success: false, errors: [{ code, path, message }] }`, không trả dữ liệu từng phần hoặc giá trị nhập trong thông báo. Path dùng tên trường và chỉ số dòng bắt đầu từ 0.
+
+Mã lỗi: `required`, `invalid_type`, `invalid_value`, `invalid_date`, `duplicate_asset_id`, `unknown_field`, `too_small`, `too_big`. Ví dụ `required` tại `["receiving_party", "role"]` yêu cầu bổ sung vai trò bên nhận; `duplicate_asset_id` tại `["items", 1, "asset_id"]` báo dòng thiết bị thứ hai. Các lỗi trùng code/path được gộp một lần.
+
+This function composes the existing party, item, date and intent validators with the remaining required facts. It returns typed error codes, exact paths and Vietnamese messages without input values; missing facts are not invented. The currently encoded cross-row inconsistency is a duplicate asset ID, not a semantic/legal verdict. Fatal field errors can prevent dependent refinements until the input is corrected. No HTTP endpoint or automatic follow-up conversation is implemented yet.
+
+Focused check: `node --test tests/handover-input.test.mjs`.
+
 ## Tài liệu tham khảo / References
 
 - Chính phủ Việt Nam, [Nghị định 30/2020/NĐ-CP về công tác văn thư](https://vanban.chinhphu.vn/default.aspx?docid=199378&pageid=27160).

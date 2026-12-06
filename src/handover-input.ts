@@ -1,0 +1,61 @@
+import { z } from 'zod';
+import { handoverPartiesSchema } from './handover-parties.ts';
+import { handoverItemsSchema } from './handover-items.ts';
+import { handoverDateSchema } from './handover-date.ts';
+import { handoverIntentSchema } from './handover-intent.ts';
+
+// Full facts contract adapted from prototype src/schema.ts at c4d79c1.
+const text = z.string().trim().min(1).max(2000);
+const handoverInputSchema = z.strictObject({
+  document_number: text, handover_date: handoverDateSchema, place: text,
+  handover_intent: handoverIntentSchema, purpose: text, responsibilities: text,
+  ...handoverPartiesSchema.shape,
+  items: handoverItemsSchema,
+});
+
+const messages = {
+  required: 'Cần cung cấp thông tin này.',
+  invalid_type: 'Kiểu dữ liệu không phù hợp.',
+  invalid_value: 'Giá trị không nằm trong các lựa chọn hợp lệ.',
+  invalid_date: 'Ngày phải đúng YYYY-MM-DD và thực sự tồn tại.',
+  duplicate_asset_id: 'Mã tài sản bị lặp trong biên bản.',
+  unknown_field: 'Trường này không thuộc dữ liệu biên bản.',
+  too_small: 'Giá trị hoặc số lượng chưa đạt mức tối thiểu.',
+  too_big: 'Giá trị hoặc số lượng vượt giới hạn cho phép.',
+} as const;
+
+export type HandoverInputError = {
+  code: keyof typeof messages;
+  path: (string | number)[];
+  message: string;
+};
+
+export function validateHandoverInput(input: unknown) {
+  const result = handoverInputSchema.safeParse(input);
+  if (result.success) return { success: true as const, data: result.data };
+  const errors = result.error.issues.flatMap<HandoverInputError>(issue => {
+    const path = issue.path.map(key => typeof key === 'number' ? key : String(key));
+    if (issue.code === 'unrecognized_keys') {
+      return issue.keys.map(key => ({
+        code: 'unknown_field' as const, path: [...path, key], message: messages.unknown_field,
+      }));
+    }
+    const value = issue.path.reduce<unknown>((node, key) =>
+      node !== null && typeof node === 'object' && Object.hasOwn(node, key)
+        ? Reflect.get(node, key) : undefined, input);
+    let code: keyof typeof messages = 'invalid_value';
+    if (value === undefined || (typeof value === 'string' && !value.trim())) code = 'required';
+    else if (issue.code === 'invalid_type') code = 'invalid_type';
+    else if (path[0] === 'handover_date') code = 'invalid_date';
+    else if (issue.code === 'custom' && path[0] === 'items') code = 'duplicate_asset_id';
+    else if (issue.code === 'too_small' || issue.code === 'too_big') code = issue.code;
+    return [{ code, path, message: messages[code] }];
+  });
+  const seen = new Set<string>();
+  return { success: false as const, errors: errors.filter(issue => {
+    const key = JSON.stringify([issue.code, issue.path]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }) };
+}
