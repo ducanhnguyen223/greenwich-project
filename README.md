@@ -118,6 +118,12 @@ The date schema validates exact date-only strings and real calendar dates, inclu
 
 Focused check: `node --test tests/handover-date.test.mjs`.
 
+### Mục đích bàn giao / Handover intent
+
+Module [handover-intent.ts](src/handover-intent.ts) chỉ nhận `internal_use`, `temporary_loan` hoặc `ownership_transfer`, cùng nhãn tiếng Việt kế thừa từ prototype `c4d79c1`. Thiếu hoặc sai lựa chọn bị từ chối, không tự chọn mặc định; chưa có luồng hỏi lại hay suy luận mục đích từ văn bản.
+
+The intent schema requires one explicit supported choice and exposes immutable Vietnamese labels. It does not guess intent, default a missing value, create obligations, or establish a legal transfer of ownership. Focused check: `node --test tests/handover-intent.test.mjs`.
+
 ## Tài liệu tham khảo / References
 
 - Chính phủ Việt Nam, [Nghị định 30/2020/NĐ-CP về công tác văn thư](https://vanban.chinhphu.vn/default.aspx?docid=199378&pageid=27160).
