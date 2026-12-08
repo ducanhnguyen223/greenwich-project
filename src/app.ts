@@ -1,4 +1,5 @@
 import express, { type ErrorRequestHandler, type Response } from 'express';
+import { fileURLToPath } from 'node:url';
 import { validateHandoverInput } from './handover-input.ts';
 
 const fail = (res: Response, status: number, code: string, message: string) =>
@@ -10,7 +11,9 @@ export function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
-    res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+      'Referrer-Policy': 'no-referrer' });
     const hosts = [`127.0.0.1:${req.socket.localPort}`, `localhost:${req.socket.localPort}`];
     if (!hosts.includes(req.headers.host || '')) {
       return fail(res, 403, 'forbidden_host', 'Host không hợp lệ.');
@@ -31,6 +34,7 @@ export function createApp() {
     const result = validateHandoverInput(req.body);
     res.status(result.success ? 200 : 422).json(result);
   });
+  app.use(express.static(fileURLToPath(new URL('../web/', import.meta.url)), { dotfiles: 'deny' }));
   app.use((_req, res) => fail(res, 404, 'not_found', 'Không có endpoint này.'));
   const errors: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
     const type = (error as { type?: string } | null)?.type;

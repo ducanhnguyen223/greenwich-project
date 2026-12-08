@@ -115,3 +115,16 @@ test('rejects foreign Host and Origin without granting cross-origin access', asy
 test('returns JSON 404 for unknown paths and does not expose prototype endpoints', async () => {
   await failure(await fetch(base + '/api/drafts'), 404, 'not_found');
 });
+
+test('serves the input page and assets but never repository files', async () => {
+  const page = await fetch(base + '/');
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-type'), /text\/html/);
+  assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  for (const asset of ['form.js', 'style.css']) {
+    assert.equal((await fetch(base + '/' + asset)).status, 200);
+  }
+  for (const path of ['package.json', 'src/app.ts', '.env', '.git/config']) {
+    assert.equal((await fetch(base + '/' + path)).status, 404);
+  }
+});

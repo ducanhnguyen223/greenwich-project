@@ -51,7 +51,7 @@ Repo public hiện có catalog, bộ kiểm tra dữ kiện biên bản bằng T
 
 Danh sách thiết bị từ chối mã tài sản trùng sau khi chuẩn hóa Unicode NFC, khoảng trắng đầu/cuối và hoa/thường; lỗi chỉ đúng trường `asset_id` của mỗi dòng lặp sau lần đầu. Giá trị đầu ra vẫn giữ cách viết/biểu diễn Unicode người dùng nhập, ngoài bước trim đã có; không bỏ dấu hay khoảng trắng bên trong mã. Hai thiết bị cùng tên nhưng mã khác nhau vẫn được chấp nhận.
 
-API hiện chỉ kiểm tra dữ kiện, không lưu hoặc sinh văn bản. Chưa có giao diện nhập liệu, database, AI/RAG hay xuất tệp; các mục phía trên vẫn là phạm vi đề xuất.
+Giao diện HTML/CSS/JavaScript tại `/` nhập đầy đủ dữ kiện và gọi API để kiểm tra. Chưa lưu hồ sơ, sinh văn bản, database, AI/RAG hay xuất tệp; các mục phía trên vẫn là phạm vi đề xuất.
 
 ## English
 
@@ -94,11 +94,11 @@ Evaluation should separately cover information completeness, retrieval quality, 
 
 ### Repository status
 
-This public repository includes a document-type catalog, TypeScript/Zod handover facts validation, a local Express API, unit/HTTP tests, and CI. Rules and document IDs/titles are adapted and checked from the local VanBanAI prototype (`src/schema.ts` at `c4d79c1`); the recognition function and tests are added here.
+This public repository includes a document-type catalog, TypeScript/Zod handover facts validation, a local Express API and browser form, unit/HTTP/browser tests, and CI. Rules and document IDs/titles are adapted and checked from the local VanBanAI prototype (`src/schema.ts` at `c4d79c1`); the recognition function and tests are added here.
 
 Equipment validation rejects duplicate asset IDs using NFC normalization, edge trimming, and case-insensitive comparison. Errors identify the `asset_id` field of every later occurrence. Output IDs retain their case and Unicode representation apart from existing edge trimming; accents and internal whitespace are not removed. Matching equipment descriptions with different IDs remain valid.
 
-The API only validates facts; it does not store or generate documents. There is no input UI, database, AI/RAG, or file export yet. The sections above describe proposed scope, not completed features.
+The browser form submits facts to the API for validation. There is no persistence, document generation, database, AI/RAG, or file export yet. The sections above describe proposed scope, not completed features.
 
 ### Kiểm tra local / Local checks
 
@@ -159,6 +159,20 @@ curl -i http://127.0.0.1:3001/api/handovers/validate -H 'Content-Type: applicati
 The read-only health route is `GET /api/health`. Submit facts directly (no extra wrapper) to `POST /api/handovers/validate`. Responses reuse `validateHandoverInput`; transport errors use the same success/errors envelope. No request-body logging, persistence, auth, CORS grant, model calls or export. Local Host/Origin checks and the 100 KB limit are adapted from the prototype server; compressed bodies are rejected. This is a local validation adapter, not production or completed microservices.
 
 HTTP checks: `node --test tests/app.test.mjs` starts an isolated server on a free loopback port and closes it afterwards.
+
+### Form nhập liệu / Browser input form
+
+Chạy `npm start`, mở <http://127.0.0.1:3001/>. Form HTML/CSS/JavaScript thu thập thông tin chung, hai bên và 1–30 thiết bị; không tự điền ngày, mục đích hoặc trách nhiệm. Có thể nhập thủ công dữ liệu giả từ `examples/handover.valid.json` để demo.
+
+Nhấn **Kiểm tra dữ kiện**: API trả lỗi ngay tại trường và danh sách liên kết đến trường cần sửa. Dữ liệu vẫn giữ nguyên khi validation thất bại hoặc mất kết nối; xóa dòng thiết bị là thao tác chủ động của người dùng. Sửa dữ liệu làm mất trạng thái hợp lệ cũ; phản hồi cho dữ liệu cũ bị bỏ qua. Chưa xác nhận/duyệt, lưu hồ sơ hoặc sinh bản nháp. Tải lại/đóng trang sẽ mất dữ liệu vì chưa có lưu trữ.
+
+The responsive form calls the existing API on the same origin. It retains entered values after validation/network errors, maps zero-based API paths to labeled controls, and invalidates stale results on edits. Intent descriptions remain fully visible on small screens. This UI is new work; it reuses the previously adapted server-side rules, not a bulk import of the prototype frontend. It is a local synthetic demo, not production or legal approval.
+
+```bash
+npm run test:web
+```
+
+Browser checks require installed Google Chrome: the standard macOS application path or `google-chrome` on Linux. Override with `CHROME_BIN=/absolute/path/to/chrome npm run test:web`. No browser dependency or download is added to npm. Tests use an isolated temporary browser profile and real loopback API, including offline and delayed-response cases. CI runs the same command on both supported Node versions. Optional `FORM_SCREENSHOT_DIR=/existing/directory npm run test:web` writes synthetic desktop/mobile/error screenshots outside the public repository.
 
 ## Tài liệu tham khảo / References
 

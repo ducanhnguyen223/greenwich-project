@@ -1,0 +1,155 @@
+const form = document.querySelector('form');
+const result = document.querySelector('#result');
+const errorList = document.querySelector('#error-list');
+const addButton = document.querySelector('#add-item');
+const submitButton = form.querySelector('[type=submit]');
+const general = [
+  ['document_number', 'Số biên bản'], ['handover_date', 'Ngày bàn giao', 'date'],
+  ['place', 'Địa điểm', 'text', true], ['handover_intent', 'Mục đích bàn giao', 'select', true],
+  ['purpose', 'Nội dung / mục đích sử dụng', 'textarea', true],
+  ['responsibilities', 'Trách nhiệm do hai bên cung cấp', 'textarea', true],
+];
+const partyFields = [['name', 'Họ và tên'], ['role', 'Vai trò / chức vụ'], ['organization', 'Tổ chức']];
+const itemFields = [['asset_id', 'Mã tài sản'], ['name', 'Tên thiết bị'], ['serial', 'Số serial'],
+  ['quantity', 'Số lượng', 'number'], ['unit', 'Đơn vị tính'], ['condition', 'Tình trạng']];
+// Display labels follow handover-intent.ts; the API remains the validation authority.
+const intents = [
+  ['', 'Chọn mục đích bàn giao'],
+  ['internal_use', 'Giao để quản lý/sử dụng; không thể hiện chuyển quyền sở hữu'],
+  ['temporary_loan', 'Giao tạm thời; có thỏa thuận về thời hạn hoặc việc hoàn trả'],
+  ['ownership_transfer', 'Giao kèm thỏa thuận về chuyển quyền sở hữu'],
+];
+const intentNames = ['', 'Quản lý / sử dụng', 'Bàn giao tạm thời', 'Thỏa thuận chuyển sở hữu'];
+let revision = 0;
+let itemCount = 1;
+
+function field(name, label, type = 'text', wide = false, value = '') {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'field' + (wide ? ' wide' : '');
+  const caption = document.createElement('label');
+  caption.htmlFor = name;
+  caption.textContent = label;
+  const input = document.createElement(type === 'textarea' || type === 'select' ? type : 'input');
+  if (input.tagName === 'INPUT') input.type = type;
+  if (type === 'select') intents.forEach(([id, text], index) => input.add(new Option(intentNames[index] || text, id)));
+  if (type === 'number') { input.min = '1'; input.max = '100000'; input.step = '1'; }
+  input.id = input.name = name;
+  input.dataset.label = label;
+  input.value = value;
+  input.setAttribute('aria-required', 'true');
+  input.setAttribute('aria-describedby', name + '-error');
+  const error = document.createElement('span');
+  error.id = name + '-error';
+  error.className = 'field-error';
+  wrapper.append(caption, input, error);
+  if (type === 'select') {
+    const description = document.createElement('span');
+    description.id = 'intent-description'; description.className = 'hint';
+    const describe = () => { description.textContent = intents.find(([id]) => id === input.value)?.[1] || ''; };
+    input.addEventListener('input', describe); input.addEventListener('change', describe); describe();
+    input.setAttribute('aria-describedby', description.id + ' ' + error.id);
+    wrapper.append(description);
+  }
+  return wrapper;
+}
+for (const definition of general) document.querySelector('#general-fields').append(field(...definition));
+for (const [key, title] of [['delivering_party', 'Bên giao'], ['receiving_party', 'Bên nhận']]) {
+  const group = document.createElement('fieldset');
+  const legend = document.createElement('legend');
+  legend.textContent = title;
+  group.append(legend);
+  for (const [name, label] of partyFields) group.append(field(key + '.' + name, label + ' — ' + title.toLowerCase()));
+  document.querySelector('#party-fields').append(group);
+}
+const getValue = name => form.elements.namedItem(name).value;
+function readItems() {
+  return Array.from({ length: itemCount }, (_, index) => Object.fromEntries(itemFields.map(([name]) =>
+    [name, getValue(`items.${index}.${name}`)])));
+}
+function renderItems(items) {
+  document.querySelector('#items').replaceChildren();
+  itemCount = items.length;
+  items.forEach((item, index) => {
+    const row = document.createElement('div');
+    row.dataset.item = '';
+    const heading = document.createElement('div');
+    heading.className = 'item-heading';
+    const title = document.createElement('strong');
+    title.textContent = 'Thiết bị ' + (index + 1);
+    const remove = document.createElement('button');
+    remove.type = 'button'; remove.className = 'remove'; remove.dataset.removeItem = '';
+    remove.textContent = 'Xóa dòng'; remove.setAttribute('aria-label', 'Xóa thiết bị ' + (index + 1));
+    remove.disabled = itemCount === 1;
+    remove.addEventListener('click', () => {
+      const next = readItems(); next.splice(index, 1); renderItems(next); changed();
+      form.elements.namedItem(`items.${Math.min(index, itemCount - 1)}.asset_id`).focus();
+    });
+    heading.append(title, remove);
+    const fields = document.createElement('div'); fields.className = 'fields';
+    for (const [name, label, type] of itemFields) fields.append(field(`items.${index}.${name}`, label, type, false, item[name] ?? ''));
+    row.append(heading, fields); document.querySelector('#items').append(row);
+  });
+  document.querySelector('#item-count').textContent = itemCount + ' / 30 thiết bị';
+  addButton.disabled = itemCount >= 30;
+}
+function status(text, state = '') { result.textContent = text; result.dataset.state = state; }
+function clearErrors() {
+  for (const input of form.querySelectorAll('[aria-invalid]')) input.removeAttribute('aria-invalid');
+  for (const error of form.querySelectorAll('.field-error')) error.textContent = '';
+  errorList.replaceChildren(); errorList.hidden = true;
+}
+function changed() {
+  revision++;
+  clearErrors();
+  status('Dữ kiện đã thay đổi. Hãy kiểm tra lại khi nhập xong.');
+}
+renderItems([{}]);
+form.addEventListener('input', changed);
+form.addEventListener('change', changed);
+addButton.addEventListener('click', () => {
+  if (itemCount >= 30) return;
+  renderItems([...readItems(), {}]); changed();
+  form.elements.namedItem(`items.${itemCount - 1}.asset_id`).focus();
+});
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (submitButton.disabled) return;
+  const submittedRevision = revision;
+  const facts = Object.fromEntries(general.map(([name]) => [name, getValue(name)]));
+  for (const party of ['delivering_party', 'receiving_party']) {
+    facts[party] = Object.fromEntries(partyFields.map(([name]) => [name, getValue(party + '.' + name)]));
+  }
+  facts.items = readItems().map(item => ({ ...item, quantity: item.quantity === '' ? '' : Number(item.quantity) }));
+  clearErrors(); submitButton.disabled = true; status('Đang kiểm tra dữ kiện…');
+  try {
+    const response = await fetch('/api/handovers/validate', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(facts), signal: AbortSignal.timeout(10000) });
+    const body = await response.json();
+    if (revision !== submittedRevision) return;
+    if (response.ok && body.success === true) {
+      status('Dữ kiện hợp lệ theo các quy tắc hiện có. Chưa tạo bản nháp hoặc duyệt nội dung.', 'success');
+    } else if (response.status === 422 && Array.isArray(body.errors)) {
+      status('Có ' + body.errors.length + ' lỗi cần sửa. Chọn một lỗi bên dưới để đến đúng trường.', 'error');
+      for (const error of body.errors) {
+        const name = error.path.join('.');
+        const input = form.elements.namedItem(name);
+        const line = document.createElement('li');
+        const link = document.createElement(input ? 'a' : 'span');
+        const row = error.path[0] === 'items' && Number.isInteger(error.path[1]) ? 'Thiết bị ' + (error.path[1] + 1) + ': ' : '';
+        link.textContent = row + (input?.dataset.label || 'Dữ kiện') + ' — ' + error.message;
+        if (input) {
+          input.setAttribute('aria-invalid', 'true');
+          document.getElementById(name + '-error').textContent = error.message;
+          link.href = '#' + name;
+          link.addEventListener('click', event => { event.preventDefault(); input.focus(); });
+        }
+        line.append(link); errorList.append(line);
+      }
+      errorList.hidden = false;
+    } else status('Không thể kiểm tra dữ kiện lúc này. Thông tin vẫn được giữ; hãy thử lại.', 'error');
+    result.focus();
+  } catch {
+    if (revision === submittedRevision) status('Chưa kết nối được máy chủ. Thông tin vẫn được giữ; kiểm tra kết nối rồi thử lại.', 'error');
+  } finally { submitButton.disabled = false; }
+});

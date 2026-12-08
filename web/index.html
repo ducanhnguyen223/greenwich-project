@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Biên bản bàn giao thiết bị | VanBanAI</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/form.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#handover-form">Đến nội dung nhập liệu</a>
+  <header><a class="brand" href="/">VanBanAI<span>Không gian soạn văn bản</span></a><span class="local">Bản thử nghiệm local</span></header>
+  <main>
+    <aside aria-label="Phạm vi bản thử nghiệm">
+      <p class="aside-title">Bắt đầu từ dữ kiện.</p>
+      <p>Nhập thông tin của bạn. Hệ thống kiểm tra những trường còn thiếu và các quy tắc đã được thiết lập.</p>
+      <nav aria-label="Các phần nhập liệu"><a href="#general">Thông tin biên bản</a><a href="#parties">Bên giao và bên nhận</a><a href="#equipment">Thiết bị bàn giao</a></nav>
+      <p class="scope">Chỉ dùng dữ liệu giả để demo. Chưa sinh văn bản, chưa lưu hồ sơ và chưa xuất Word/PDF.</p>
+    </aside>
+    <article>
+      <div class="intro"><p>Biên bản bàn giao thiết bị</p><h1>Thông tin bàn giao</h1><p>Điền đầy đủ các trường bên dưới. Nội dung trách nhiệm do người nhập cung cấp, không được tự bổ sung.</p></div>
+      <noscript>Cần bật JavaScript để nhập và kiểm tra dữ kiện. Dữ liệu chưa được gửi.</noscript>
+      <form id="handover-form" novalidate autocomplete="off">
+        <section id="general" aria-labelledby="general-title"><h2 id="general-title">Thông tin biên bản</h2><div class="fields" id="general-fields"></div></section>
+        <section id="parties" aria-labelledby="parties-title"><h2 id="parties-title">Bên giao và bên nhận</h2><div class="parties" id="party-fields"></div></section>
+        <section id="equipment" aria-labelledby="equipment-title"><div class="section-heading"><h2 id="equipment-title">Thiết bị bàn giao</h2><span id="item-count"></span></div><p class="hint">Từ 1 đến 30 thiết bị. Mã tài sản không được trùng nhau.</p><div id="items"></div><button type="button" id="add-item" class="secondary">Thêm thiết bị</button></section>
+        <div id="result" role="status" aria-live="polite" tabindex="-1">Chưa kiểm tra dữ kiện.</div>
+        <ul id="error-list" aria-label="Các trường cần sửa" hidden></ul>
+        <footer><p>Kiểm tra dữ kiện không phải xác nhận pháp lý hay duyệt nội dung.</p><button type="submit">Kiểm tra dữ kiện</button></footer>
+      </form>
+    </article>
+  </main>
+</body>
+</html>
