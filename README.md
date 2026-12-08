@@ -47,11 +47,11 @@ Chất lượng cần được đánh giá riêng ở các bước: đủ thông
 
 ### Trạng thái repo
 
-Repo public hiện có catalog loại văn bản bàn giao, schema kiểm tra hai bên giao/nhận và danh sách thiết bị bằng TypeScript/Zod, cùng unit tests và CI. Quy tắc và ID/tên văn bản được kế thừa có kiểm tra từ prototype VanBanAI local (`src/schema.ts`, commit `c4d79c1`); hàm nhận diện và tests được bổ sung riêng ở đây.
+Repo public hiện có catalog, bộ kiểm tra dữ kiện biên bản bằng TypeScript/Zod và API Express chạy local, cùng unit/HTTP tests và CI. Quy tắc và ID/tên văn bản được kế thừa có kiểm tra từ prototype VanBanAI local (`src/schema.ts`, commit `c4d79c1`); hàm nhận diện và tests được bổ sung riêng ở đây.
 
 Danh sách thiết bị từ chối mã tài sản trùng sau khi chuẩn hóa Unicode NFC, khoảng trắng đầu/cuối và hoa/thường; lỗi chỉ đúng trường `asset_id` của mỗi dòng lặp sau lần đầu. Giá trị đầu ra vẫn giữ cách viết/biểu diễn Unicode người dùng nhập, ngoài bước trim đã có; không bỏ dấu hay khoảng trắng bên trong mã. Hai thiết bị cùng tên nhưng mã khác nhau vẫn được chấp nhận.
 
-Chưa có API, ứng dụng web, database, AI/RAG hay chức năng xuất tệp trong repo public; các mục phía trên vẫn là phạm vi đề xuất, không phải tính năng đã hoàn thành.
+API hiện chỉ kiểm tra dữ kiện, không lưu hoặc sinh văn bản. Chưa có giao diện nhập liệu, database, AI/RAG hay xuất tệp; các mục phía trên vẫn là phạm vi đề xuất.
 
 ## English
 
@@ -94,11 +94,11 @@ Evaluation should separately cover information completeness, retrieval quality, 
 
 ### Repository status
 
-This public repository includes a device-handover document-type catalog, TypeScript/Zod schemas for the delivering/receiving parties and equipment list, unit tests, and CI. Rules and document IDs/titles are adapted and checked from the local VanBanAI prototype (`src/schema.ts` at `c4d79c1`); the recognition function and tests are added here.
+This public repository includes a document-type catalog, TypeScript/Zod handover facts validation, a local Express API, unit/HTTP tests, and CI. Rules and document IDs/titles are adapted and checked from the local VanBanAI prototype (`src/schema.ts` at `c4d79c1`); the recognition function and tests are added here.
 
 Equipment validation rejects duplicate asset IDs using NFC normalization, edge trimming, and case-insensitive comparison. Errors identify the `asset_id` field of every later occurrence. Output IDs retain their case and Unicode representation apart from existing edge trimming; accents and internal whitespace are not removed. Matching equipment descriptions with different IDs remain valid.
 
-The public repository does not yet contain an API, web application, database, AI/RAG, or file export. The sections above describe proposed scope, not completed features.
+The API only validates facts; it does not store or generate documents. There is no input UI, database, AI/RAG, or file export yet. The sections above describe proposed scope, not completed features.
 
 ### Kiểm tra local / Local checks
 
@@ -112,9 +112,9 @@ npm test
 
 ### Ngày bàn giao / Handover dates
 
-Module [handover-date.ts](src/handover-date.ts) kiểm tra chuỗi ngày đúng `YYYY-MM-DD` và ngày thực sự tồn tại, gồm quy tắc năm nhuận. Không tự trim, đoán định dạng, chuyển múi giờ hoặc giới hạn ngày theo hôm nay. Quy tắc được kế thừa từ prototype `src/schema.ts` tại `c4d79c1`; chưa nối vào API hoặc full handover payload.
+Module [handover-date.ts](src/handover-date.ts) kiểm tra chuỗi ngày đúng `YYYY-MM-DD` và ngày thực sự tồn tại, gồm quy tắc năm nhuận. Không tự trim, đoán định dạng, chuyển múi giờ hoặc giới hạn ngày theo hôm nay. Quy tắc được kế thừa từ prototype `src/schema.ts` tại `c4d79c1`, nay được dùng trong bộ kiểm tra biên bản và API local bên dưới.
 
-The date schema validates exact date-only strings and real calendar dates, including leap years. It preserves the supplied string and does not infer a format or impose a past/future business rule. This standalone module is adapted from the prototype; it is not an integrated handover API.
+The date schema validates exact date-only strings and real calendar dates, including leap years. It preserves the supplied string and does not infer a format or impose a past/future business rule. Adapted from the prototype, it is used by the local facts validation API, not a document-generation workflow.
 
 Focused check: `node --test tests/handover-date.test.mjs`.
 
@@ -130,9 +130,35 @@ The intent schema requires one explicit supported choice and exposes immutable V
 
 Mã lỗi: `required`, `invalid_type`, `invalid_value`, `invalid_date`, `duplicate_asset_id`, `unknown_field`, `too_small`, `too_big`. Ví dụ `required` tại `["receiving_party", "role"]` yêu cầu bổ sung vai trò bên nhận; `duplicate_asset_id` tại `["items", 1, "asset_id"]` báo dòng thiết bị thứ hai. Các lỗi trùng code/path được gộp một lần.
 
-This function composes the existing party, item, date and intent validators with the remaining required facts. It returns typed error codes, exact paths and Vietnamese messages without input values; missing facts are not invented. The currently encoded cross-row inconsistency is a duplicate asset ID, not a semantic/legal verdict. Fatal field errors can prevent dependent refinements until the input is corrected. No HTTP endpoint or automatic follow-up conversation is implemented yet.
+This function composes the existing party, item, date and intent validators with the remaining required facts. It returns typed error codes, exact paths and Vietnamese messages without input values; missing facts are not invented. The currently encoded cross-row inconsistency is a duplicate asset ID, not a semantic/legal verdict. Fatal field errors can prevent dependent refinements until the input is corrected. The local HTTP adapter below calls this function; automatic follow-up conversation is not implemented.
 
 Focused check: `node --test tests/handover-input.test.mjs`.
+
+### API local / Local API
+
+Từ repo này, chạy `npm ci` rồi `npm start`; mở <http://127.0.0.1:3001/api/health>. Dừng bằng Ctrl+C. Có thể đổi cổng bằng `PORT=3002 npm start` (1024–65535). Server chỉ nghe 127.0.0.1 và từ chối production mode.
+
+```bash
+# Dữ liệu giả đầy đủ → 200
+curl -i http://127.0.0.1:3001/api/handovers/validate -H 'Content-Type: application/json' --data-binary @examples/handover.valid.json
+
+# Thiếu dữ kiện → 422, errors có code/path/message
+curl -i http://127.0.0.1:3001/api/handovers/validate -H 'Content-Type: application/json' --data '{}'
+```
+
+| HTTP | Ý nghĩa / Meaning |
+| --- | --- |
+| 200 | Dữ kiện đã kiểm tra; không phải bản nháp / Validated facts, not a draft |
+| 422 | JSON đúng cú pháp nhưng dữ kiện sai / Field validation errors |
+| 400 | JSON hỏng / Malformed JSON |
+| 413 | Body vượt 100 KB / Request body too large |
+| 415 | Không phải application/json, mã hóa không hỗ trợ / Unsupported media or encoding |
+| 403 | Host hoặc Origin ngoài local / Foreign Host or Origin |
+| 404 | Endpoint không tồn tại / Unknown endpoint |
+
+The read-only health route is `GET /api/health`. Submit facts directly (no extra wrapper) to `POST /api/handovers/validate`. Responses reuse `validateHandoverInput`; transport errors use the same success/errors envelope. No request-body logging, persistence, auth, CORS grant, model calls or export. Local Host/Origin checks and the 100 KB limit are adapted from the prototype server; compressed bodies are rejected. This is a local validation adapter, not production or completed microservices.
+
+HTTP checks: `node --test tests/app.test.mjs` starts an isolated server on a free loopback port and closes it afterwards.
 
 ## Tài liệu tham khảo / References
 

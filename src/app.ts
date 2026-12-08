@@ -1,0 +1,46 @@
+import express, { type ErrorRequestHandler, type Response } from 'express';
+import { validateHandoverInput } from './handover-input.ts';
+
+const fail = (res: Response, status: number, code: string, message: string) =>
+  res.status(status).json({ success: false, errors: [{ code, path: [], message }] });
+
+export function createApp() {
+  if (process.env.NODE_ENV === 'production') throw new Error('API này chỉ dành cho demo local.');
+  // Local Host/Origin boundary and body limit adapted from prototype server.ts at c4d79c1.
+  const app = express();
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    const hosts = [`127.0.0.1:${req.socket.localPort}`, `localhost:${req.socket.localPort}`];
+    if (!hosts.includes(req.headers.host || '')) {
+      return fail(res, 403, 'forbidden_host', 'Host không hợp lệ.');
+    }
+    if (req.headers.origin && !hosts.some(host => req.headers.origin === 'http://' + host)) {
+      return fail(res, 403, 'forbidden_origin', 'Nguồn yêu cầu không hợp lệ.');
+    }
+    next();
+  });
+  app.get('/api/health', (_req, res) =>
+    res.json({ status: 'ok', service: 'handover-validation', mode: 'local' }));
+  app.post('/api/handovers/validate', (req, res, next) => {
+    if (!/^application\/json(?:\s*;|$)/i.test(req.get('Content-Type') || '')) {
+      return fail(res, 415, 'unsupported_media_type', 'Yêu cầu phải dùng application/json.');
+    }
+    next();
+  }, express.json({ limit: '100kb', strict: false, inflate: false }), (req, res) => {
+    const result = validateHandoverInput(req.body);
+    res.status(result.success ? 200 : 422).json(result);
+  });
+  app.use((_req, res) => fail(res, 404, 'not_found', 'Không có endpoint này.'));
+  const errors: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
+    const type = (error as { type?: string } | null)?.type;
+    if (type === 'entity.too.large') return fail(res, 413, 'payload_too_large', 'Nội dung vượt 100 KB.');
+    if (type === 'entity.parse.failed') return fail(res, 400, 'invalid_json', 'Nội dung JSON không hợp lệ.');
+    if (type === 'encoding.unsupported' || type === 'charset.unsupported') {
+      return fail(res, 415, 'unsupported_media_type', 'Kiểu mã hóa không được hỗ trợ.');
+    }
+    return fail(res, 500, 'internal_error', 'Không thể xử lý yêu cầu.');
+  };
+  app.use(errors);
+  return app;
+}
