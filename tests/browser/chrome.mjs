@@ -8,18 +8,24 @@ export async function openBrowser() {
   const executable = process.env.CHROME_BIN || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
   const profile = mkdtempSync(join(tmpdir(), 'vanban-form-test-'));
+  const started = performance.now();
   const child = spawn(executable, ['--headless', '--no-first-run', '--disable-extensions',
-    '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+    '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let diagnostic = '';
+  child.stderr.on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-4000); });
   let startupError;
   child.on('error', error => { startupError = error; });
   const activePort = join(profile, 'DevToolsActivePort');
   for (let i = 0; !existsSync(activePort); i++) {
-    if (startupError || child.exitCode !== null || i === 100) {
+    // Hosted runners can take longer than a warm local browser; never retry a failed launch.
+    if (startupError || child.exitCode !== null || i === 600) {
       child.kill();
-      throw new Error('Chrome could not start; set CHROME_BIN to its executable.', { cause: startupError });
+      throw new Error('Chrome startup failed (exit ' + child.exitCode + '): ' +
+        (diagnostic || 'No debugger port within 30 seconds; check CHROME_BIN.'), { cause: startupError });
     }
     await delay(50);
   }
+  console.info('Chrome debugger ready in ' + Math.round(performance.now() - started) + ' ms');
   const port = readFileSync(activePort, 'utf8').split('\n')[0];
   const targets = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
   const socket = new WebSocket(targets.find(target => target.type === 'page').webSocketDebuggerUrl);
