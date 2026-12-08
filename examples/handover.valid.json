@@ -1,0 +1,13 @@
+{
+  "document_number": "DEMO-01",
+  "handover_date": "2026-12-08",
+  "place": "Phòng mẫu",
+  "handover_intent": "internal_use",
+  "purpose": "Sử dụng thiết bị giả lập",
+  "responsibilities": "Nội dung trách nhiệm giả do người nhập cung cấp",
+  "delivering_party": { "name": "Người giao giả", "role": "Nhân viên", "organization": "Đơn vị mẫu" },
+  "receiving_party": { "name": "Người nhận giả", "role": "Nhân viên", "organization": "Đơn vị mẫu" },
+  "items": [
+    { "asset_id": "TB-01", "name": "Laptop mẫu", "serial": "DEMO", "quantity": 1, "unit": "Chiếc", "condition": "Tốt" }
+  ]
+}

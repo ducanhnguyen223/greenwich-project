@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import { before, after, test } from 'node:test';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { createApp } from '../src/app.ts';
+
+const facts = () => JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
+let server, base;
+before(async () => {
+  server = createApp().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  base = 'http://127.0.0.1:' + server.address().port;
+});
+after(async () => { if (server) await new Promise(resolve => server.close(resolve)); });
+const post = (body, headers = {}) => fetch(base + '/api/handovers/validate', {
+  method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body,
+});
+async function failure(response, status, code) {
+  assert.equal(response.status, status);
+  assert.match(response.headers.get('content-type'), /application\/json/);
+  const data = await response.json();
+  assert.equal(data.success, false);
+  assert.equal(data.errors[0].code, code);
+  assert.equal(Object.hasOwn(data, 'data'), false);
+  return data;
+}
+
+test('serves local health without framework identity or cacheable responses', async () => {
+  const res = await fetch(base + '/api/health');
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { status: 'ok', service: 'handover-validation', mode: 'local' });
+  assert.equal(res.headers.get('x-powered-by'), null);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+});
+
+test('accepts real JSON facts over HTTP and returns trimmed validated data', async () => {
+  const input = facts();
+  input.place = '  Phòng mẫu  ';
+  const res = await post(JSON.stringify(input));
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.success, true);
+  assert.deepEqual(body.data, { ...input, place: 'Phòng mẫu' });
+});
+
+test('returns 422 field feedback for missing facts and does not create defaults', async () => {
+  const data = await failure(await post('{}'), 422, 'required');
+  assert(data.errors.some(e => e.path.join('.') === 'handover_intent'));
+});
+
+test('retains calendar and duplicate-row feedback through the HTTP adapter', async () => {
+  const input = facts();
+  input.handover_date = '2026-04-31';
+  input.items.push({ ...input.items[0], asset_id: 'tb-01' });
+  const data = await failure(await post(JSON.stringify(input)), 422, 'invalid_date');
+  assert(data.errors.some(e => e.code === 'duplicate_asset_id' && e.path.join('.') === 'items.1.asset_id'));
+});
+
+test('returns generic JSON for malformed JSON without echoing its contents or stack', async () => {
+  const data = await failure(await post('{"private":"PRIVATE-FIXTURE",'), 400, 'invalid_json');
+  assert.equal(JSON.stringify(data).includes('PRIVATE-FIXTURE'), false);
+  assert.equal(JSON.stringify(data).includes('SyntaxError'), false);
+});
+
+test('passes valid JSON primitives to validation instead of calling them malformed JSON', async () => {
+  for (const value of ['null', '[]', '42', '"text"']) {
+    await failure(await post(value), 422, 'invalid_type');
+  }
+});
+
+test('bounds the body size and refuses non-JSON content types', async () => {
+  await failure(await post(JSON.stringify({ value: 'x'.repeat(103000) })), 413, 'payload_too_large');
+  await failure(await post('{}', { 'Content-Type': 'text/plain' }), 415, 'unsupported_media_type');
+});
+
+test('refuses compressed bodies and unsupported charsets without parser details', async () => {
+  await failure(await post('{}', { 'Content-Encoding': 'gzip' }), 415, 'unsupported_media_type');
+  await failure(await post('{}', { 'Content-Type': 'application/json; charset=iso-8859-1' }),
+    415, 'unsupported_media_type');
+});
+
+test('refuses production mode because this local adapter has no authentication', () => {
+  const previous = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    assert.throws(() => createApp(), /chỉ dành cho demo local/);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+});
+
+test('rejects foreign Host and Origin without granting cross-origin access', async () => {
+  // Native HTTP is required: fetch may replace a supplied Host header.
+  const foreignHost = await new Promise((resolve, reject) => {
+    const req = request(base + '/api/handovers/validate', {
+      method: 'POST', headers: { Host: 'attacker.invalid', 'Content-Type': 'application/json' },
+    }, res => {
+      let body = '';
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => resolve(new Response(body, { status: res.statusCode, headers: res.headers })));
+    });
+    req.on('error', reject);
+    req.end('{}');
+  });
+  await failure(foreignHost, 403, 'forbidden_host');
+  const res = await post('{}', { Origin: 'https://attacker.invalid' });
+  assert.equal(res.headers.get('access-control-allow-origin'), null);
+  await failure(res, 403, 'forbidden_origin');
+  await failure(await post('{}', { Origin: base }), 422, 'required');
+});
+
+test('returns JSON 404 for unknown paths and does not expose prototype endpoints', async () => {
+  await failure(await fetch(base + '/api/drafts'), 404, 'not_found');
+});
