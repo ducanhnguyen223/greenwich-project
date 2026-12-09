@@ -49,6 +49,10 @@ async function screenshot(name) {
   const shot = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
   writeFileSync(process.env.FORM_SCREENSHOT_DIR + '/' + name + '.png', Buffer.from(shot.data, 'base64'));
 }
+async function enter() {
+  await browser.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+  await browser.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+}
 
 test('starts empty, labels every field, and maps API errors without losing input', async () => {
   await load();
@@ -143,4 +147,139 @@ test('fits mobile without horizontal page scrolling and bounds equipment rows', 
   await fill();
   await submit();
   await screenshot('form-desktop');
+});
+
+test('reviews every API-validated fact before explicit confirmation, without changing input', async () => {
+  await load();
+  assert.equal(await browser.evaluate('Boolean(document.querySelector("#review") && !document.querySelector("#review").hidden)'), false);
+  await submit();
+  assert.equal(await browser.evaluate('Boolean(document.querySelector("#review") && !document.querySelector("#review").hidden)'), false);
+  await fill();
+  await set('document_number', '  DEMO-01  ');
+  await set('purpose', '<img src=x onerror="window.injected=true">');
+  await submit();
+  assert.equal(await browser.evaluate('Boolean(document.querySelector("#review") && !document.querySelector("#review").hidden)'), true);
+  assert.deepEqual(await browser.evaluate(`Object.fromEntries(Array.from(document.querySelectorAll('#review [data-field]'),
+    element => [element.dataset.field, element.textContent]))`), {
+    document_number: 'DEMO-01', handover_date: '2026-12-08', place: 'Phòng mẫu',
+    handover_intent: 'Giao để quản lý/sử dụng; không thể hiện chuyển quyền sở hữu',
+    purpose: '<img src=x onerror="window.injected=true">',
+    responsibilities: 'Nội dung trách nhiệm giả do người nhập cung cấp',
+    'delivering_party.name': 'Người giao giả', 'delivering_party.role': 'Nhân viên', 'delivering_party.organization': 'Đơn vị mẫu',
+    'receiving_party.name': 'Người nhận giả', 'receiving_party.role': 'Nhân viên', 'receiving_party.organization': 'Đơn vị mẫu',
+    'items.0.asset_id': 'TB-01', 'items.0.name': 'Laptop mẫu', 'items.0.serial': 'DEMO',
+    'items.0.quantity': '1', 'items.0.unit': 'Chiếc', 'items.0.condition': 'Tốt',
+  });
+  assert.equal(await value('document_number'), '  DEMO-01  ');
+  assert.equal(await browser.evaluate('document.querySelector("#review img") !== null || window.injected === true'), false);
+  assert.equal(await browser.evaluate('document.querySelector("#review").dataset.state'), 'review');
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  assert.equal(await browser.evaluate('document.querySelector("#review").dataset.state'), 'confirmed');
+  assert.match(await browser.evaluate('document.querySelector("#result").textContent'), /Đã xác nhận dữ kiện/);
+  assert.equal(await browser.evaluate('document.querySelector("#confirm-facts").disabled'), true);
+});
+
+test('requires fresh validation and confirmation after edits, row changes, retries or reload', async () => {
+  await load();
+  await fill();
+  await submit();
+  await browser.evaluate('document.querySelector("#confirm-facts")?.click()');
+  assert.equal(await browser.evaluate('document.querySelector("#review")?.dataset.state'), 'confirmed');
+  await browser.evaluate('document.querySelector("#edit-facts").click()');
+  assert.equal(await browser.evaluate('document.querySelector("#review").hidden'), true);
+  assert.equal(await browser.evaluate('document.activeElement.name'), 'document_number');
+  assert.equal(await value('document_number'), 'DEMO-01');
+  await set('place', 'Phòng mẫu đã sửa');
+  await submit();
+  assert.equal(await browser.evaluate('document.querySelector("#review").dataset.state'), 'review');
+  assert.equal(await browser.evaluate('document.querySelector("[data-field=place]").textContent'), 'Phòng mẫu đã sửa');
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  // A change event must invalidate confirmation, including select controls.
+  await browser.evaluate(`const intent = document.getElementsByName('handover_intent')[0];
+    intent.value = 'temporary_loan'; intent.dispatchEvent(new Event('change', {bubbles:true}));`);
+  assert.equal(await browser.evaluate('document.querySelector("#review").hidden'), true);
+  await submit();
+  assert.equal(await browser.evaluate('document.querySelector("[data-field=handover_intent]").textContent'), 'Giao tạm thời; có thỏa thuận về thời hạn hoặc việc hoàn trả');
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await set('items.0.quantity', '2');
+  assert.equal(await browser.evaluate('document.querySelector("#review").hidden'), true);
+  await submit();
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await browser.evaluate('document.querySelector("#add-item").click()');
+  assert.equal(await browser.evaluate('document.querySelector("#review").hidden'), true);
+  await browser.evaluate('document.querySelectorAll("[data-remove-item]")[1].click()');
+  await submit();
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await browser.send('Network.enable');
+  await browser.send('Network.emulateNetworkConditions', { offline:true, latency:0, downloadThroughput:-1, uploadThroughput:-1 });
+  try {
+    await submit();
+    assert.equal(await browser.evaluate('document.querySelector("#review").hidden'), true);
+    assert.match(await browser.evaluate('document.querySelector("#result").textContent'), /kết nối/);
+  } finally {
+    await browser.send('Network.emulateNetworkConditions', { offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1 });
+  }
+  await load();
+  assert.equal(await browser.evaluate('document.querySelector("#review").hidden'), true);
+  assert.equal(await value('document_number'), '');
+});
+
+test('cannot confirm an edited form using an older delayed response', async () => {
+  await load();
+  await fill();
+  await browser.send('Fetch.enable', { patterns:[{urlPattern:'*/api/handovers/validate',requestStage:'Response'}] });
+  try {
+    const paused = browser.nextEvent('Fetch.requestPaused');
+    await browser.evaluate('document.querySelector("form").requestSubmit()');
+    assert.equal((await paused).responseStatusCode, 200);
+    await set('receiving_party.name', 'Người nhận vừa sửa');
+  } finally { await browser.send('Fetch.disable'); }
+  await waitFor(browser, '!document.querySelector("button[type=submit]").disabled');
+  assert.equal(await browser.evaluate('Boolean(document.querySelector("#review") && !document.querySelector("#review").hidden)'), false);
+  await submit();
+  assert.equal(await browser.evaluate('document.querySelector("#review")?.dataset.state'), 'review');
+  assert.equal(await browser.evaluate('document.querySelector("[data-field=" + JSON.stringify("receiving_party.name") + "]").textContent'), 'Người nhận vừa sửa');
+});
+
+test('supports keyboard confirmation and a mobile review of multiple equipment rows', async () => {
+  await load(390);
+  await fill();
+  await browser.evaluate('document.querySelector("#add-item").click()');
+  for (const [key, val] of Object.entries(facts.items[0])) await set('items.1.' + key, key === 'asset_id' ? 'TB-02' : String(val));
+  await set('handover_intent', 'ownership_transfer');
+  await submit();
+  assert.equal(await browser.evaluate('document.activeElement.id'), 'review-title');
+  assert.equal(await browser.evaluate('document.querySelector("[data-field=" + JSON.stringify("items.1.asset_id") + "]")?.textContent'), 'TB-02');
+  assert.equal(await browser.evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+  assert.match(await browser.evaluate('document.querySelector("[data-field=handover_intent]").textContent'), /thỏa thuận về chuyển quyền sở hữu/);
+  for (const type of ['keyDown','keyUp']) await browser.send('Input.dispatchKeyEvent', {type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  assert.equal(await browser.evaluate('document.activeElement.id'), 'edit-facts');
+  for (const type of ['keyDown','keyUp']) await browser.send('Input.dispatchKeyEvent', {type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  assert.equal(await browser.evaluate('document.activeElement.id'), 'confirm-facts');
+  await enter();
+  assert.equal(await browser.evaluate('document.querySelector("#review").dataset.state'), 'confirmed');
+  await screenshot('confirmation-mobile');
+  await browser.evaluate('document.querySelector("[data-remove-item]").click()');
+  assert.equal(await browser.evaluate('document.querySelector("#review").hidden'), true);
+  assert.equal(await value('items.0.asset_id'), 'TB-02');
+  await load();
+  await fill();
+  await submit();
+  await screenshot('review-desktop');
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await screenshot('confirmation-desktop');
+});
+
+test('keeps review available after native typing and Enter submission from a text field', async () => {
+  await load();
+  await fill();
+  await set('document_number', '');
+  await browser.evaluate('document.getElementsByName("document_number")[0].focus()');
+  await browser.send('Input.insertText', {text:'DEMO-KEYBOARD'});
+  await enter();
+  await waitFor(browser, '!document.querySelector("button[type=submit]").disabled');
+  assert.equal(await browser.evaluate('document.querySelector("#review").hidden'), false);
+  assert.equal(await browser.evaluate('document.querySelector("#review").dataset.state'), 'review');
+  assert.equal(await browser.evaluate('document.activeElement.id'), 'review-title');
+  assert.equal(await value('document_number'), 'DEMO-KEYBOARD');
 });

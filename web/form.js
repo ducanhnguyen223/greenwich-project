@@ -3,6 +3,9 @@ const result = document.querySelector('#result');
 const errorList = document.querySelector('#error-list');
 const addButton = document.querySelector('#add-item');
 const submitButton = form.querySelector('[type=submit]');
+const review = document.querySelector('#review');
+const reviewContent = document.querySelector('#review-content');
+const confirmButton = document.querySelector('#confirm-facts');
 const general = [
   ['document_number', 'Số biên bản'], ['handover_date', 'Ngày bàn giao', 'date'],
   ['place', 'Địa điểm', 'text', true], ['handover_intent', 'Mục đích bàn giao', 'select', true],
@@ -22,6 +25,52 @@ const intents = [
 const intentNames = ['', 'Quản lý / sử dụng', 'Bàn giao tạm thời', 'Thỏa thuận chuyển sở hữu'];
 let revision = 0;
 let itemCount = 1;
+let reviewedRevision = -1;
+
+function clearReview() {
+  reviewedRevision = -1;
+  review.hidden = true;
+  review.dataset.state = '';
+  reviewContent.replaceChildren();
+  confirmButton.disabled = true;
+  confirmButton.textContent = 'Xác nhận dữ kiện';
+}
+function showReview(data) {
+  const group = (title, fields) => {
+    const section = document.createElement('div'); section.className = 'review-group';
+    const heading = document.createElement('h3'); heading.textContent = title;
+    const list = document.createElement('dl');
+    for (const [name, label, value] of fields) {
+      const term = document.createElement('dt'); term.textContent = label;
+      const detail = document.createElement('dd'); detail.dataset.field = name; detail.textContent = value;
+      list.append(term, detail);
+    }
+    section.append(heading, list); reviewContent.append(section);
+  };
+  group('Thông tin biên bản', general.map(([name, label]) => [name, label,
+    name === 'handover_intent' ? intents.find(([id]) => id === data[name])[1] : data[name]]));
+  for (const [name, title] of [['delivering_party', 'Bên giao'], ['receiving_party', 'Bên nhận']]) {
+    group(title, partyFields.map(([key, label]) => [name + '.' + key, label, data[name][key]]));
+  }
+  data.items.forEach((item, index) => group('Thiết bị ' + (index + 1),
+    itemFields.map(([key, label]) => [`items.${index}.${key}`, label, String(item[key])])));
+  reviewedRevision = revision;
+  review.dataset.state = 'review';
+  review.hidden = false;
+  confirmButton.disabled = false;
+  document.querySelector('#review-title').focus();
+}
+document.querySelector('#edit-facts').addEventListener('click', () => {
+  changed(); form.elements.namedItem('document_number').focus();
+});
+confirmButton.addEventListener('click', () => {
+  if (reviewedRevision !== revision || review.hidden || submitButton.disabled) return;
+  review.dataset.state = 'confirmed';
+  confirmButton.disabled = true;
+  confirmButton.textContent = 'Đã xác nhận';
+  status('Đã xác nhận dữ kiện đang xem trong phiên này. Chưa tạo bản nháp hoặc duyệt nội dung.', 'success');
+  result.focus();
+});
 
 function field(name, label, type = 'text', wide = false, value = '') {
   const wrapper = document.createElement('div');
@@ -100,6 +149,7 @@ function clearErrors() {
 }
 function changed() {
   revision++;
+  clearReview();
   clearErrors();
   status('Dữ kiện đã thay đổi. Hãy kiểm tra lại khi nhập xong.');
 }
@@ -121,7 +171,7 @@ form.addEventListener('submit', async event => {
     facts[party] = Object.fromEntries(partyFields.map(([name]) => [name, getValue(party + '.' + name)]));
   }
   facts.items = readItems().map(item => ({ ...item, quantity: item.quantity === '' ? '' : Number(item.quantity) }));
-  clearErrors(); submitButton.disabled = true; status('Đang kiểm tra dữ kiện…');
+  clearReview(); clearErrors(); submitButton.disabled = true; status('Đang kiểm tra dữ kiện…');
   try {
     const response = await fetch('/api/handovers/validate', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(facts), signal: AbortSignal.timeout(10000) });
@@ -129,6 +179,7 @@ form.addEventListener('submit', async event => {
     if (revision !== submittedRevision) return;
     if (response.ok && body.success === true) {
       status('Dữ kiện hợp lệ theo các quy tắc hiện có. Chưa tạo bản nháp hoặc duyệt nội dung.', 'success');
+      showReview(body.data);
     } else if (response.status === 422 && Array.isArray(body.errors)) {
       status('Có ' + body.errors.length + ' lỗi cần sửa. Chọn một lỗi bên dưới để đến đúng trường.', 'error');
       for (const error of body.errors) {
@@ -148,7 +199,7 @@ form.addEventListener('submit', async event => {
       }
       errorList.hidden = false;
     } else status('Không thể kiểm tra dữ kiện lúc này. Thông tin vẫn được giữ; hãy thử lại.', 'error');
-    result.focus();
+    if (review.hidden) result.focus();
   } catch {
     if (revision === submittedRevision) status('Chưa kết nối được máy chủ. Thông tin vẫn được giữ; kiểm tra kết nối rồi thử lại.', 'error');
   } finally { submitButton.disabled = false; }
