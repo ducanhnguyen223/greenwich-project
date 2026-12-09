@@ -27,6 +27,13 @@
         <section id="equipment" aria-labelledby="equipment-title"><div class="section-heading"><h2 id="equipment-title">Thiết bị bàn giao</h2><span id="item-count"></span></div><p class="hint">Từ 1 đến 30 thiết bị. Mã tài sản không được trùng nhau.</p><div id="items"></div><button type="button" id="add-item" class="secondary">Thêm thiết bị</button></section>
         <div id="result" role="status" aria-live="polite" tabindex="-1">Chưa kiểm tra dữ kiện.</div>
         <ul id="error-list" aria-label="Các trường cần sửa" hidden></ul>
+        <section id="review" aria-labelledby="review-title" hidden>
+          <h2 id="review-title" tabindex="-1">Xem lại dữ kiện</h2>
+          <p class="hint">Đây là dữ kiện API đã kiểm tra, không phải bản nháp biên bản. Hãy đối chiếu trước khi xác nhận.</p>
+          <div id="review-content"></div>
+          <p id="review-note">Xác nhận chỉ áp dụng trong phiên này; không phải chữ ký, duyệt nội dung hay chứng nhận pháp lý. Sửa dữ liệu sẽ hủy xác nhận.</p>
+          <div class="review-actions"><button type="button" id="edit-facts" class="secondary">Quay lại chỉnh sửa</button><button type="button" id="confirm-facts" aria-describedby="review-note" disabled>Xác nhận dữ kiện</button></div>
+        </section>
         <footer><p>Kiểm tra dữ kiện không phải xác nhận pháp lý hay duyệt nội dung.</p><button type="submit">Kiểm tra dữ kiện</button></footer>
       </form>
     </article>

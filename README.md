@@ -164,9 +164,13 @@ HTTP checks: `node --test tests/app.test.mjs` starts an isolated server on a fre
 
 Chạy `npm start`, mở <http://127.0.0.1:3001/>. Form HTML/CSS/JavaScript thu thập thông tin chung, hai bên và 1–30 thiết bị; không tự điền ngày, mục đích hoặc trách nhiệm. Có thể nhập thủ công dữ liệu giả từ `examples/handover.valid.json` để demo.
 
-Nhấn **Kiểm tra dữ kiện**: API trả lỗi ngay tại trường và danh sách liên kết đến trường cần sửa. Dữ liệu vẫn giữ nguyên khi validation thất bại hoặc mất kết nối; xóa dòng thiết bị là thao tác chủ động của người dùng. Sửa dữ liệu làm mất trạng thái hợp lệ cũ; phản hồi cho dữ liệu cũ bị bỏ qua. Chưa xác nhận/duyệt, lưu hồ sơ hoặc sinh bản nháp. Tải lại/đóng trang sẽ mất dữ liệu vì chưa có lưu trữ.
+Nhấn **Kiểm tra dữ kiện**: API trả lỗi ngay tại trường và danh sách liên kết đến trường cần sửa. Dữ liệu vẫn giữ nguyên khi validation thất bại hoặc mất kết nối; xóa dòng thiết bị là thao tác chủ động của người dùng. Sửa dữ liệu làm mất trạng thái hợp lệ cũ; phản hồi cho dữ liệu cũ bị bỏ qua. Chưa duyệt văn bản, lưu hồ sơ hoặc sinh bản nháp. Tải lại/đóng trang sẽ mất dữ liệu vì chưa có lưu trữ.
+
+Nếu hợp lệ, phần **Xem lại dữ kiện** hiển thị đầy đủ dữ liệu API đã kiểm tra, bao gồm bước trim đã có, nhưng không ghi đè ô nhập. Người dùng chọn **Xác nhận dữ kiện** hoặc **Quay lại chỉnh sửa**. Sửa trường, đổi mục đích, thêm/xóa thiết bị hay kiểm tra lại đều hủy phần xem lại/xác nhận cũ; lỗi API/mạng hoặc phản hồi cũ không được cấp lại xác nhận. Xác nhận chỉ là trạng thái UI trong phiên hiện tại, không phải chữ ký, duyệt bản nháp, chứng nhận pháp lý hoặc audit record phía server.
 
 The responsive form calls the existing API on the same origin. It retains entered values after validation/network errors, maps zero-based API paths to labeled controls, and invalidates stale results on edits. Intent descriptions remain fully visible on small screens. This UI is new work; it reuses the previously adapted server-side rules, not a bulk import of the prototype frontend. It is a local synthetic demo, not production or legal approval.
+
+Successful validation opens a read-only review of the returned facts. Confirmation is explicit and tied to that form revision; edits, row changes, validation retries and reload invalidate it. Review text uses safe DOM text, preserves supplied facts, and does not invent obligations. Keyboard focus moves to the review heading; Tab reaches edit/confirm actions. This is session-local UI confirmation only, not a persisted approval or a server-side authorization gate. Future generation/export must enforce their own version-bound checks.
 
 ```bash
 npm run test:web
