@@ -77,6 +77,7 @@ draftButton.addEventListener('click', async () => {
   clearDraft();
   const request = draftRequest;
   draftStatus.textContent = 'Đang dựng bản nháp demo…';
+  status(draftStatus.textContent);
   try {
     const response = await fetch('/api/handovers/drafts', {method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(snapshot),signal:AbortSignal.timeout(10000)});
@@ -85,7 +86,10 @@ draftButton.addEventListener('click', async () => {
     if (!response.ok || body.success !== true) throw new Error('Draft request failed');
     showDraft(body.draft); draftStatus.textContent = 'Đã tạo bản nháp demo. Cần rà soát nội dung; chưa được duyệt.';
   } catch {
-    if (request === draftRequest) draftStatus.textContent = 'Không tạo được bản nháp. Dữ kiện đã xác nhận vẫn được giữ; hãy thử lại.';
+    if (request === draftRequest) {
+      draftStatus.textContent = 'Không tạo được bản nháp. Dữ kiện đã xác nhận vẫn được giữ; hãy thử lại.';
+      status(draftStatus.textContent, 'error');
+    }
   } finally { if (request === draftRequest) draftButton.disabled = !confirmedFacts; }
 });
 

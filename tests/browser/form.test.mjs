@@ -332,12 +332,14 @@ test('retains confirmed input on draft failure and retries into a mobile preview
   await fill();
   await submit();
   await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await generateDraft();
   await browser.send('Network.enable');
   await browser.send('Network.emulateNetworkConditions', {offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1});
   try {
     await generateDraft();
     assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), true);
     assert.match(await browser.evaluate('document.querySelector("#draft-status").textContent'), /thử lại/);
+    assert.match(await browser.evaluate('document.querySelector("#result").textContent'), /Không tạo được bản nháp/);
     assert.equal(await value('responsibilities'), facts.responsibilities);
     assert.equal(await browser.evaluate('document.querySelector("#review").dataset.state'), 'confirmed');
   } finally { await browser.send('Network.emulateNetworkConditions', {offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1}); }
