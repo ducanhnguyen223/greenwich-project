@@ -1,6 +1,7 @@
-import express, { type ErrorRequestHandler, type Response } from 'express';
+import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { fileURLToPath } from 'node:url';
 import { validateHandoverInput } from './handover-input.ts';
+import { buildHandoverDraft } from './handover-draft.ts';
 
 const fail = (res: Response, status: number, code: string, message: string) =>
   res.status(status).json({ success: false, errors: [{ code, path: [], message }] });
@@ -25,13 +26,18 @@ export function createApp() {
   });
   app.get('/api/health', (_req, res) =>
     res.json({ status: 'ok', service: 'handover-validation', mode: 'local' }));
-  app.post('/api/handovers/validate', (req, res, next) => {
+  const jsonBody: RequestHandler[] = [(req, res, next) => {
     if (!/^application\/json(?:\s*;|$)/i.test(req.get('Content-Type') || '')) {
       return fail(res, 415, 'unsupported_media_type', 'Yêu cầu phải dùng application/json.');
     }
     next();
-  }, express.json({ limit: '100kb', strict: false, inflate: false }), (req, res) => {
+  }, express.json({ limit: '100kb', strict: false, inflate: false })];
+  app.post('/api/handovers/validate', jsonBody, (req: Request, res: Response) => {
     const result = validateHandoverInput(req.body);
+    res.status(result.success ? 200 : 422).json(result);
+  });
+  app.post('/api/handovers/drafts', jsonBody, (req: Request, res: Response) => {
+    const result = buildHandoverDraft(req.body);
     res.status(result.success ? 200 : 422).json(result);
   });
   app.use(express.static(fileURLToPath(new URL('../web/', import.meta.url)), { dotfiles: 'deny' }));

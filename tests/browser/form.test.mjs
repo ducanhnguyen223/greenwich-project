@@ -43,10 +43,11 @@ async function submit() {
   await browser.evaluate('document.querySelector("form").requestSubmit()');
   await waitFor(browser, '!document.querySelector("button[type=submit]").disabled');
 }
-async function screenshot(name) {
+async function screenshot(name, selector) {
   if (!process.env.FORM_SCREENSHOT_DIR) return;
   await browser.evaluate('window.scrollTo(0,0)');
-  const shot = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+  const clip = selector ? await browser.evaluate(`(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.left+scrollX,y:r.top+scrollY,width:r.width,height:r.height,scale:1};})()`) : undefined;
+  const shot = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, ...(clip ? {clip} : {}) });
   writeFileSync(process.env.FORM_SCREENSHOT_DIR + '/' + name + '.png', Buffer.from(shot.data, 'base64'));
 }
 async function enter() {
@@ -282,4 +283,92 @@ test('keeps review available after native typing and Enter submission from a tex
   assert.equal(await browser.evaluate('document.querySelector("#review").dataset.state'), 'review');
   assert.equal(await browser.evaluate('document.activeElement.id'), 'review-title');
   assert.equal(await value('document_number'), 'DEMO-KEYBOARD');
+});
+
+async function generateDraft() {
+  await browser.evaluate('document.querySelector("#generate-draft").click()');
+  await waitFor(browser, '!document.querySelector("#generate-draft").disabled');
+}
+
+test('creates readable demo text and equipment table only after explicit confirmation', async () => {
+  await load();
+  assert.equal(await browser.evaluate('document.querySelector("#generate-draft")?.disabled'), true);
+  await fill();
+  await set('document_number', '  DEMO-01  ');
+  await set('purpose', '<img src=x onerror="window.injected=true">');
+  await submit();
+  assert.equal(await browser.evaluate('document.querySelector("#generate-draft").disabled'), true);
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await browser.evaluate('document.querySelector("#generate-draft").focus()');
+  await enter();
+  await waitFor(browser, '!document.querySelector("#generate-draft").disabled');
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), false);
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.status'), 'review_required');
+  assert.equal(await browser.evaluate('document.querySelector("#draft-title").textContent'), 'Biên bản bàn giao thiết bị');
+  assert.equal(await browser.evaluate('document.activeElement.id'), 'draft-title');
+  assert.match(await browser.evaluate('document.querySelector("#draft-notice").textContent'), /DEMO.*chưa dùng AI/);
+  assert.match(await browser.evaluate('document.querySelector("#draft-panel").dataset.factsDigest'), /^[a-f0-9]{64}$/);
+  assert.deepEqual(await browser.evaluate('Array.from(document.querySelectorAll("#draft-content tbody td"),e=>e.textContent)'), ['TB-01','Laptop mẫu','DEMO','1','Chiếc','Tốt']);
+  const paragraphs = await browser.evaluate('Array.from(document.querySelectorAll("#draft-content p"),e=>e.textContent)');
+  assert.equal(paragraphs.filter(t=>t === '<img src=x onerror="window.injected=true">').length, 1);
+  assert(paragraphs.includes('Số biên bản: DEMO-01'));
+  assert.equal(await browser.evaluate('document.querySelector("#draft-content img") !== null || window.injected === true'), false);
+  assert.equal(await value('document_number'), '  DEMO-01  ');
+  await screenshot('draft-desktop', '#draft-panel');
+  await set('purpose', facts.purpose);
+  await submit();
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await generateDraft();
+  await screenshot('draft-desktop-demo', '#draft-panel');
+  await set('items.0.quantity', '2');
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), true);
+  assert.equal(await browser.evaluate('document.querySelector("#draft-content").textContent'), '');
+  assert.equal(await browser.evaluate('document.querySelector("#generate-draft").disabled'), true);
+});
+
+test('retains confirmed input on draft failure and retries into a mobile preview', async () => {
+  await load(390);
+  await fill();
+  await submit();
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await browser.send('Network.enable');
+  await browser.send('Network.emulateNetworkConditions', {offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+  try {
+    await generateDraft();
+    assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), true);
+    assert.match(await browser.evaluate('document.querySelector("#draft-status").textContent'), /thử lại/);
+    assert.equal(await value('responsibilities'), facts.responsibilities);
+    assert.equal(await browser.evaluate('document.querySelector("#review").dataset.state'), 'confirmed');
+  } finally { await browser.send('Network.emulateNetworkConditions', {offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1}); }
+  await generateDraft();
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), false);
+  assert.equal(await browser.evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+  assert.equal(await browser.evaluate('document.querySelectorAll("#draft-content thead th[scope=col]").length'), 6);
+  await screenshot('draft-mobile', '#draft-panel');
+});
+
+test('discards a delayed draft after edits and builds only the newly confirmed facts', async () => {
+  await load();
+  await fill();
+  await set('document_number', '  DEMO-01  ');
+  await submit();
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await browser.send('Fetch.enable', {patterns:[{urlPattern:'*/api/handovers/drafts',requestStage:'Response'}]});
+  try {
+    const paused = browser.nextEvent('Fetch.requestPaused');
+    await browser.evaluate('document.querySelector("#generate-draft").click()');
+    const response = await paused;
+    assert.equal(response.responseStatusCode, 200);
+    assert.equal(JSON.parse(response.request.postData).document_number, 'DEMO-01');
+    await set('place', 'Phòng sau chỉnh sửa');
+  } finally { await browser.send('Fetch.disable'); }
+  await waitFor(browser, 'document.querySelector("#generate-draft").disabled');
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), true);
+  await submit();
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await generateDraft();
+  assert.match(await browser.evaluate('document.querySelector("#draft-content").textContent'), /Phòng sau chỉnh sửa/);
+  assert.doesNotMatch(await browser.evaluate('document.querySelector("#draft-content").textContent'), /Địa điểm: Phòng mẫu/);
+  await load();
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), true);
 });
