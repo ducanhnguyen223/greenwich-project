@@ -304,6 +304,7 @@ test('creates readable demo text and equipment table only after explicit confirm
   await waitFor(browser, '!document.querySelector("#generate-draft").disabled');
   assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), false);
   assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.status'), 'review_required');
+  assert.match(await browser.evaluate('document.querySelector("#result").textContent'), /Đã tạo bản nháp demo/);
   assert.equal(await browser.evaluate('document.querySelector("#draft-title").textContent'), 'Biên bản bàn giao thiết bị');
   assert.equal(await browser.evaluate('document.activeElement.id'), 'draft-title');
   assert.match(await browser.evaluate('document.querySelector("#draft-notice").textContent'), /DEMO.*chưa dùng AI/);

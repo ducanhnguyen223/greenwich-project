@@ -190,6 +190,8 @@ curl -i http://127.0.0.1:3001/api/handovers/drafts -H 'Content-Type: application
 
 The draft has typed paragraph/heading/table blocks, `status: review_required`, `mode: demo`, `generation_kind: deterministic`, a template version and SHA-256 digest of normalized facts. No timestamp or random content: repeated normalized facts produce the same draft. The UI sends the reviewed/confirmed API snapshot, not re-scraped raw fields, and renders text safely. All supplied facts remain in the output; the builder does not add commitments, signatures or legal references.
 
+Retry scope: submitting `/api/handovers/validate` again invalidates review, confirmation and draft. Retrying `/api/handovers/drafts` after a network/transport failure retains the unchanged confirmed snapshot but discards any previous draft; it does not confer document approval. Any actual edit still requires validation and confirmation again.
+
 Section order and field-only narrative are adapted from the local prototype `src/render.ts`/`src/schema.ts` at `c4d79c1`. No whole frontend, legal corpus, AI provider or DOCX dependency is imported. The endpoint is stateless and callable directly with valid synthetic facts; UI confirmation is not server-side approval. A digest identifies the facts, not a signature or proof of consent. This is not legally verified, persisted, production-ready, or a completed Core/Document microservice split.
 
 Focused checks: `node --test tests/handover-draft.test.mjs` and `node --test tests/app.test.mjs`; `npm run test:web` covers preview, safe text, offline retry and discarded stale responses.

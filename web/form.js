@@ -69,6 +69,7 @@ function showDraft(draft) {
   }
   draftPanel.dataset.status = draft.status; draftPanel.dataset.factsDigest = draft.facts_digest;
   draftPanel.hidden = false; document.querySelector('#draft-title').focus();
+  status('Đã tạo bản nháp demo từ dữ kiện đã xác nhận. Chưa duyệt nội dung.', 'success');
 }
 draftButton.addEventListener('click', async () => {
   if (!confirmedFacts || reviewedRevision !== revision || review.dataset.state !== 'confirmed' || draftButton.disabled) return;
