@@ -56,6 +56,20 @@ legend { font-weight:600; padding:0; margin-bottom:16px; font-size:15px; }
 .review-group dd { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 #review-note { font-size:12px; color:var(--muted); margin:24px 0 16px; }
 .review-actions { display:flex; justify-content:space-between; gap:16px; }
+#generate-draft { margin-top:18px; }
+#draft-status,#draft-notice { font-size:13px; line-height:1.6; }
+#draft-status:empty { display:none; }
+#draft-notice { padding:14px; border-left:3px solid var(--accent); background:#eaf5f1; }
+.draft-paper { padding:32px; background:white; border:1px solid var(--line); font-family:Cambria,"Times New Roman",serif; font-size:16px; line-height:1.7; }
+#draft-title { font-size:22px; text-align:center; text-transform:uppercase; margin:0 0 24px; }
+#draft-content p { white-space:pre-wrap; overflow-wrap:anywhere; }
+#draft-content h4 { font-size:17px; margin:24px 0 10px; }
+.draft-table { overflow:auto; margin:12px 0; }
+.draft-table table { width:100%; min-width:540px; border-collapse:collapse; }
+.draft-table caption { text-align:left; font-size:13px; color:var(--muted); }
+.draft-table th,.draft-table td { padding:8px; border:1px solid var(--line); text-align:left; white-space:pre-wrap; overflow-wrap:anywhere; max-width:200px; }
+.draft-table th { background:#edf2f5; }
+@media(max-width:600px) { .draft-paper { padding:18px; } #draft-title { font-size:20px; } }
 @media(max-width:600px) { #review { padding:18px; } #review-content { grid-template-columns:1fr; } .review-group dl { grid-template-columns:1fr; gap:3px; } .review-group dd { margin-bottom:10px; } .review-actions { flex-direction:column; } }
 footer { display:flex; align-items:center; justify-content:space-between; gap:24px; margin-top:24px; }
 footer p { max-width:36ch; color:var(--muted); font-size:12px; margin:0; }

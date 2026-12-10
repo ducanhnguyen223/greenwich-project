@@ -128,3 +128,23 @@ test('serves the input page and assets but never repository files', async () => 
     assert.equal((await fetch(base + '/' + path)).status, 404);
   }
 });
+
+test('builds a stateless demo draft through HTTP using validated facts', async () => {
+  const res = await fetch(base + '/api/handovers/drafts', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(facts())});
+  assert.equal(res.status, 200);
+  const result = await res.json();
+  assert.equal(result.success, true);
+  assert.equal(result.draft.status, 'review_required');
+  assert.equal(result.draft.mode, 'demo');
+  assert.equal(result.draft.blocks.find(b => b.kind === 'table').rows[0][0], 'TB-01');
+  assert.equal((await fetch(base + '/api/handovers/drafts')).status, 404);
+});
+
+test('draft endpoint preserves validation, media, body-size and local-Origin boundaries', async () => {
+  const draft = (body, headers={}) => fetch(base + '/api/handovers/drafts', {method:'POST',headers:{'Content-Type':'application/json',...headers},body});
+  await failure(await draft('{}'), 422, 'required');
+  await failure(await draft('{'), 400, 'invalid_json');
+  await failure(await draft('{}', {'Content-Type':'text/plain'}), 415, 'unsupported_media_type');
+  await failure(await draft('{}', {Origin:'https://attacker.invalid'}), 403, 'forbidden_origin');
+  await failure(await draft(JSON.stringify({value:'x'.repeat(103000)})), 413, 'payload_too_large');
+});

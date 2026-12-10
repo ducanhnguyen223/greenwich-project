@@ -16,7 +16,7 @@
       <p class="aside-title">Bắt đầu từ dữ kiện.</p>
       <p>Nhập thông tin của bạn. Hệ thống kiểm tra những trường còn thiếu và các quy tắc đã được thiết lập.</p>
       <nav aria-label="Các phần nhập liệu"><a href="#general">Thông tin biên bản</a><a href="#parties">Bên giao và bên nhận</a><a href="#equipment">Thiết bị bàn giao</a></nav>
-      <p class="scope">Chỉ dùng dữ liệu giả để demo. Chưa sinh văn bản, chưa lưu hồ sơ và chưa xuất Word/PDF.</p>
+      <p class="scope">Chỉ dùng dữ liệu giả để demo. Nháp theo mẫu, chưa dùng AI, chưa lưu hồ sơ hoặc xuất Word/PDF.</p>
     </aside>
     <article>
       <div class="intro"><p>Biên bản bàn giao thiết bị</p><h1>Thông tin bàn giao</h1><p>Điền đầy đủ các trường bên dưới. Nội dung trách nhiệm do người nhập cung cấp, không được tự bổ sung.</p></div>
@@ -33,9 +33,16 @@
           <div id="review-content"></div>
           <p id="review-note">Xác nhận chỉ áp dụng trong phiên này; không phải chữ ký, duyệt nội dung hay chứng nhận pháp lý. Sửa dữ liệu sẽ hủy xác nhận.</p>
           <div class="review-actions"><button type="button" id="edit-facts" class="secondary">Quay lại chỉnh sửa</button><button type="button" id="confirm-facts" aria-describedby="review-note" disabled>Xác nhận dữ kiện</button></div>
+          <button type="button" id="generate-draft" disabled>Tạo bản nháp demo</button>
+          <p id="draft-status" role="status" aria-live="polite"></p>
         </section>
         <footer><p>Kiểm tra dữ kiện không phải xác nhận pháp lý hay duyệt nội dung.</p><button type="submit">Kiểm tra dữ kiện</button></footer>
       </form>
+      <section id="draft-panel" aria-labelledby="draft-title" hidden>
+        <p id="draft-notice"></p>
+        <div class="draft-paper"><h3 id="draft-title" tabindex="-1"></h3><div id="draft-content"></div></div>
+        <p id="draft-meta" class="hint"></p>
+      </section>
     </article>
   </main>
 </body>

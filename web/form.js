@@ -6,6 +6,10 @@ const submitButton = form.querySelector('[type=submit]');
 const review = document.querySelector('#review');
 const reviewContent = document.querySelector('#review-content');
 const confirmButton = document.querySelector('#confirm-facts');
+const draftButton = document.querySelector('#generate-draft');
+const draftPanel = document.querySelector('#draft-panel');
+const draftContent = document.querySelector('#draft-content');
+const draftStatus = document.querySelector('#draft-status');
 const general = [
   ['document_number', 'Số biên bản'], ['handover_date', 'Ngày bàn giao', 'date'],
   ['place', 'Địa điểm', 'text', true], ['handover_intent', 'Mục đích bàn giao', 'select', true],
@@ -26,8 +30,72 @@ const intentNames = ['', 'Quản lý / sử dụng', 'Bàn giao tạm thời', '
 let revision = 0;
 let itemCount = 1;
 let reviewedRevision = -1;
+let reviewedFacts = null;
+let confirmedFacts = null;
+let draftRequest = 0;
+
+function clearDraft() {
+  draftRequest++;
+  draftPanel.hidden = true;
+  draftPanel.removeAttribute('data-status'); draftPanel.removeAttribute('data-facts-digest');
+  draftContent.replaceChildren();
+  draftStatus.textContent = '';
+  draftButton.disabled = true;
+}
+function showDraft(draft) {
+  document.querySelector('#draft-title').textContent = draft.title;
+  document.querySelector('#draft-notice').textContent = draft.notice;
+  document.querySelector('#draft-meta').textContent = 'Chưa duyệt · Mẫu ' + draft.template_version + ' · Dữ kiện ' + draft.facts_digest.slice(0, 12);
+  for (const block of draft.blocks) {
+    if (block.kind !== 'table') {
+      const text = document.createElement(block.kind === 'heading' ? 'h4' : 'p');
+      text.textContent = block.text; draftContent.append(text); continue;
+    }
+    const wrapper = document.createElement('div'); wrapper.className = 'draft-table'; wrapper.tabIndex = 0;
+    wrapper.setAttribute('role', 'region'); wrapper.setAttribute('aria-label', 'Bảng thiết bị, cuộn ngang để xem đủ cột');
+    const table = document.createElement('table');
+    const caption = document.createElement('caption'); caption.textContent = 'Danh sách thiết bị — cuộn bảng để xem đủ cột';
+    const head = document.createElement('thead'); const body = document.createElement('tbody');
+    for (const [index, cells] of [block.headers, ...block.rows].entries()) {
+      const row = document.createElement('tr');
+      for (const value of cells) {
+        const cell = document.createElement(index === 0 ? 'th' : 'td');
+        if (index === 0) cell.scope = 'col';
+        cell.textContent = value; row.append(cell);
+      }
+      (index === 0 ? head : body).append(row);
+    }
+    table.append(caption, head, body); wrapper.append(table); draftContent.append(wrapper);
+  }
+  draftPanel.dataset.status = draft.status; draftPanel.dataset.factsDigest = draft.facts_digest;
+  draftPanel.hidden = false; document.querySelector('#draft-title').focus();
+  status('Đã tạo bản nháp demo từ dữ kiện đã xác nhận. Chưa duyệt nội dung.', 'success');
+}
+draftButton.addEventListener('click', async () => {
+  if (!confirmedFacts || reviewedRevision !== revision || review.dataset.state !== 'confirmed' || draftButton.disabled) return;
+  const snapshot = confirmedFacts;
+  clearDraft();
+  const request = draftRequest;
+  draftStatus.textContent = 'Đang dựng bản nháp demo…';
+  status(draftStatus.textContent);
+  try {
+    const response = await fetch('/api/handovers/drafts', {method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(snapshot),signal:AbortSignal.timeout(10000)});
+    const body = await response.json();
+    if (request !== draftRequest) return;
+    if (!response.ok || body.success !== true) throw new Error('Draft request failed');
+    showDraft(body.draft); draftStatus.textContent = 'Đã tạo bản nháp demo. Cần rà soát nội dung; chưa được duyệt.';
+  } catch {
+    if (request === draftRequest) {
+      draftStatus.textContent = 'Không tạo được bản nháp. Dữ kiện đã xác nhận vẫn được giữ; hãy thử lại.';
+      status(draftStatus.textContent, 'error');
+    }
+  } finally { if (request === draftRequest) draftButton.disabled = !confirmedFacts; }
+});
 
 function clearReview() {
+  reviewedFacts = confirmedFacts = null;
+  clearDraft();
   reviewedRevision = -1;
   review.hidden = true;
   review.dataset.state = '';
@@ -36,6 +104,7 @@ function clearReview() {
   confirmButton.textContent = 'Xác nhận dữ kiện';
 }
 function showReview(data) {
+  reviewedFacts = structuredClone(data);
   const group = (title, fields) => {
     const section = document.createElement('div'); section.className = 'review-group';
     const heading = document.createElement('h3'); heading.textContent = title;
@@ -66,6 +135,8 @@ document.querySelector('#edit-facts').addEventListener('click', () => {
 confirmButton.addEventListener('click', () => {
   if (reviewedRevision !== revision || review.hidden || submitButton.disabled) return;
   review.dataset.state = 'confirmed';
+  confirmedFacts = reviewedFacts;
+  draftButton.disabled = false;
   confirmButton.disabled = true;
   confirmButton.textContent = 'Đã xác nhận';
   status('Đã xác nhận dữ kiện đang xem trong phiên này. Chưa tạo bản nháp hoặc duyệt nội dung.', 'success');

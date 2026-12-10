@@ -51,7 +51,7 @@ Repo public hiện có catalog, bộ kiểm tra dữ kiện biên bản bằng T
 
 Danh sách thiết bị từ chối mã tài sản trùng sau khi chuẩn hóa Unicode NFC, khoảng trắng đầu/cuối và hoa/thường; lỗi chỉ đúng trường `asset_id` của mỗi dòng lặp sau lần đầu. Giá trị đầu ra vẫn giữ cách viết/biểu diễn Unicode người dùng nhập, ngoài bước trim đã có; không bỏ dấu hay khoảng trắng bên trong mã. Hai thiết bị cùng tên nhưng mã khác nhau vẫn được chấp nhận.
 
-Giao diện HTML/CSS/JavaScript tại `/` nhập đầy đủ dữ kiện và gọi API để kiểm tra. Chưa lưu hồ sơ, sinh văn bản, database, AI/RAG hay xuất tệp; các mục phía trên vẫn là phạm vi đề xuất.
+Giao diện HTML/CSS/JavaScript tại `/` nhập dữ kiện, kiểm tra, xác nhận và dựng biên bản nháp theo mẫu demo. Chưa lưu hồ sơ, database, AI/RAG hay xuất tệp; các mục phía trên vẫn là phạm vi đề xuất.
 
 ## English
 
@@ -98,7 +98,7 @@ This public repository includes a document-type catalog, TypeScript/Zod handover
 
 Equipment validation rejects duplicate asset IDs using NFC normalization, edge trimming, and case-insensitive comparison. Errors identify the `asset_id` field of every later occurrence. Output IDs retain their case and Unicode representation apart from existing edge trimming; accents and internal whitespace are not removed. Matching equipment descriptions with different IDs remain valid.
 
-The browser form submits facts to the API for validation. There is no persistence, document generation, database, AI/RAG, or file export yet. The sections above describe proposed scope, not completed features.
+The browser form validates/reviews/confirms facts and creates a readable template-based demo draft through the API. There is no persistence, database, AI/RAG, or file export yet. The sections above describe proposed scope, not completed features.
 
 ### Kiểm tra local / Local checks
 
@@ -114,7 +114,7 @@ npm test
 
 Module [handover-date.ts](src/handover-date.ts) kiểm tra chuỗi ngày đúng `YYYY-MM-DD` và ngày thực sự tồn tại, gồm quy tắc năm nhuận. Không tự trim, đoán định dạng, chuyển múi giờ hoặc giới hạn ngày theo hôm nay. Quy tắc được kế thừa từ prototype `src/schema.ts` tại `c4d79c1`, nay được dùng trong bộ kiểm tra biên bản và API local bên dưới.
 
-The date schema validates exact date-only strings and real calendar dates, including leap years. It preserves the supplied string and does not infer a format or impose a past/future business rule. Adapted from the prototype, it is used by the local facts validation API, not a document-generation workflow.
+The date schema validates exact date-only strings and real calendar dates, including leap years. It preserves the supplied string and does not infer a format or impose a past/future business rule. Adapted from the prototype, it is used by local validation and demo drafting, not a complete AI/export workflow.
 
 Focused check: `node --test tests/handover-date.test.mjs`.
 
@@ -164,19 +164,37 @@ HTTP checks: `node --test tests/app.test.mjs` starts an isolated server on a fre
 
 Chạy `npm start`, mở <http://127.0.0.1:3001/>. Form HTML/CSS/JavaScript thu thập thông tin chung, hai bên và 1–30 thiết bị; không tự điền ngày, mục đích hoặc trách nhiệm. Có thể nhập thủ công dữ liệu giả từ `examples/handover.valid.json` để demo.
 
-Nhấn **Kiểm tra dữ kiện**: API trả lỗi ngay tại trường và danh sách liên kết đến trường cần sửa. Dữ liệu vẫn giữ nguyên khi validation thất bại hoặc mất kết nối; xóa dòng thiết bị là thao tác chủ động của người dùng. Sửa dữ liệu làm mất trạng thái hợp lệ cũ; phản hồi cho dữ liệu cũ bị bỏ qua. Chưa duyệt văn bản, lưu hồ sơ hoặc sinh bản nháp. Tải lại/đóng trang sẽ mất dữ liệu vì chưa có lưu trữ.
+Nhấn **Kiểm tra dữ kiện**: API trả lỗi ngay tại trường và danh sách liên kết đến trường cần sửa. Dữ liệu vẫn giữ nguyên khi validation thất bại hoặc mất kết nối; xóa dòng thiết bị là thao tác chủ động của người dùng. Sửa dữ liệu làm mất trạng thái hợp lệ cũ; phản hồi cho dữ liệu cũ bị bỏ qua. Chưa duyệt văn bản hoặc lưu hồ sơ. Tải lại/đóng trang sẽ mất dữ liệu vì chưa có lưu trữ.
 
 Nếu hợp lệ, phần **Xem lại dữ kiện** hiển thị đầy đủ dữ liệu API đã kiểm tra, bao gồm bước trim đã có, nhưng không ghi đè ô nhập. Người dùng chọn **Xác nhận dữ kiện** hoặc **Quay lại chỉnh sửa**. Sửa trường, đổi mục đích, thêm/xóa thiết bị hay kiểm tra lại đều hủy phần xem lại/xác nhận cũ; lỗi API/mạng hoặc phản hồi cũ không được cấp lại xác nhận. Xác nhận chỉ là trạng thái UI trong phiên hiện tại, không phải chữ ký, duyệt bản nháp, chứng nhận pháp lý hoặc audit record phía server.
 
 The responsive form calls the existing API on the same origin. It retains entered values after validation/network errors, maps zero-based API paths to labeled controls, and invalidates stale results on edits. Intent descriptions remain fully visible on small screens. This UI is new work; it reuses the previously adapted server-side rules, not a bulk import of the prototype frontend. It is a local synthetic demo, not production or legal approval.
 
-Successful validation opens a read-only review of the returned facts. Confirmation is explicit and tied to that form revision; edits, row changes, validation retries and reload invalidate it. Review text uses safe DOM text, preserves supplied facts, and does not invent obligations. Keyboard focus moves to the review heading; Tab reaches edit/confirm actions. This is session-local UI confirmation only, not a persisted approval or a server-side authorization gate. Future generation/export must enforce their own version-bound checks.
+Successful validation opens a read-only review of the returned facts. Confirmation is explicit and tied to that form revision; edits, row changes, validation retries and reload invalidate it. Review text uses safe DOM text, preserves supplied facts, and does not invent obligations. Keyboard focus moves to the review heading; Tab reaches edit/confirm actions. This is session-local UI confirmation only, not a persisted approval or a server-side authorization gate. Future production generation/export must enforce their own version-bound checks.
 
 ```bash
 npm run test:web
 ```
 
 Browser checks require installed Google Chrome: the standard macOS application path or `google-chrome` on Linux. Override with `CHROME_BIN=/absolute/path/to/chrome npm run test:web`. No browser dependency or download is added to npm. Tests use an isolated temporary browser profile and real loopback API, including offline and delayed-response cases. CI runs the same command on both supported Node versions. Optional `FORM_SCREENSHOT_DIR=/existing/directory npm run test:web` writes synthetic desktop/mobile/error screenshots outside the public repository.
+
+### Bản nháp demo / Template-based draft
+
+Sau **Xác nhận dữ kiện**, chọn **Tạo bản nháp demo** để xem biên bản gồm số/ngày/địa điểm, các bên, bảng thiết bị, mục đích và trách nhiệm đã nhập. Chưa AI, chưa duyệt nội dung hoặc tải Word/PDF. Sửa dữ kiện, kiểm tra lại hoặc reload sẽ xóa nháp cũ; phản hồi đến trễ không được hiển thị cho dữ kiện mới. Khi tạo nháp lỗi, input đã xác nhận vẫn giữ để thử lại.
+
+`POST /api/handovers/drafts` nhận facts trực tiếp, kiểm tra lại bằng validator hiện có rồi trả `{ success: true, draft }` (HTTP 200) hoặc errors (422). Cùng giới hạn JSON 100 KB, media và local Host/Origin như endpoint validate. Ví dụ với fixture giả:
+
+```bash
+curl -i http://127.0.0.1:3001/api/handovers/drafts -H 'Content-Type: application/json' --data-binary @examples/handover.valid.json
+```
+
+The draft has typed paragraph/heading/table blocks, `status: review_required`, `mode: demo`, `generation_kind: deterministic`, a template version and SHA-256 digest of normalized facts. No timestamp or random content: repeated normalized facts produce the same draft. The UI sends the reviewed/confirmed API snapshot, not re-scraped raw fields, and renders text safely. All supplied facts remain in the output; the builder does not add commitments, signatures or legal references.
+
+Retry scope: submitting `/api/handovers/validate` again invalidates review, confirmation and draft. Retrying `/api/handovers/drafts` after a network/transport failure retains the unchanged confirmed snapshot but discards any previous draft; it does not confer document approval. Any actual edit still requires validation and confirmation again.
+
+Section order and field-only narrative are adapted from the local prototype `src/render.ts`/`src/schema.ts` at `c4d79c1`. No whole frontend, legal corpus, AI provider or DOCX dependency is imported. The endpoint is stateless and callable directly with valid synthetic facts; UI confirmation is not server-side approval. A digest identifies the facts, not a signature or proof of consent. This is not legally verified, persisted, production-ready, or a completed Core/Document microservice split.
+
+Focused checks: `node --test tests/handover-draft.test.mjs` and `node --test tests/app.test.mjs`; `npm run test:web` covers preview, safe text, offline retry and discarded stale responses.
 
 ## Tài liệu tham khảo / References
 
