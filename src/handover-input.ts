@@ -3,9 +3,9 @@ import { handoverPartiesSchema } from './handover-parties.ts';
 import { handoverItemsSchema } from './handover-items.ts';
 import { handoverDateSchema } from './handover-date.ts';
 import { handoverIntentSchema } from './handover-intent.ts';
+import { handoverTextSchema as text } from './handover-text.ts';
 
 // Full facts contract adapted from prototype src/schema.ts at c4d79c1.
-const text = z.string().trim().min(1).max(2000);
 const handoverInputSchema = z.strictObject({
   document_number: text, handover_date: handoverDateSchema, place: text,
   handover_intent: handoverIntentSchema, purpose: text, responsibilities: text,
@@ -18,6 +18,7 @@ const messages = {
   invalid_type: 'Kiểu dữ liệu không phù hợp.',
   invalid_value: 'Giá trị không nằm trong các lựa chọn hợp lệ.',
   invalid_date: 'Ngày phải đúng YYYY-MM-DD và thực sự tồn tại.',
+  invalid_text: 'Văn bản chứa ký tự không thể xuất Word. Hãy nhập lại trường này.',
   duplicate_asset_id: 'Mã tài sản bị lặp trong biên bản.',
   unknown_field: 'Trường này không thuộc dữ liệu biên bản.',
   too_small: 'Giá trị hoặc số lượng chưa đạt mức tối thiểu.',
@@ -44,7 +45,8 @@ export function validateHandoverInput(input: unknown) {
       node !== null && typeof node === 'object' && Object.hasOwn(node, key)
         ? Reflect.get(node, key) : undefined, input);
     let code: keyof typeof messages = 'invalid_value';
-    if (value === undefined || (typeof value === 'string' && !value.trim())) code = 'required';
+    if (issue.code === 'custom' && issue.params?.kind === 'invalid_text') code = 'invalid_text';
+    else if (value === undefined || (typeof value === 'string' && !value.trim())) code = 'required';
     else if (issue.code === 'invalid_type') code = 'invalid_type';
     else if (path[0] === 'handover_date') code = 'invalid_date';
     else if (issue.code === 'custom' && path[0] === 'items') code = 'duplicate_asset_id';

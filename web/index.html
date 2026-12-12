@@ -16,7 +16,7 @@
       <p class="aside-title">Bắt đầu từ dữ kiện.</p>
       <p>Nhập thông tin của bạn. Hệ thống kiểm tra những trường còn thiếu và các quy tắc đã được thiết lập.</p>
       <nav aria-label="Các phần nhập liệu"><a href="#general">Thông tin biên bản</a><a href="#parties">Bên giao và bên nhận</a><a href="#equipment">Thiết bị bàn giao</a></nav>
-      <p class="scope">Chỉ dùng dữ liệu giả để demo. Nháp theo mẫu, chưa dùng AI, chưa lưu hồ sơ hoặc xuất Word/PDF.</p>
+      <p class="scope">Chỉ dùng dữ liệu giả để demo. Nháp theo mẫu và tải Word demo; chưa dùng AI, lưu hồ sơ hoặc xuất PDF.</p>
     </aside>
     <article>
       <div class="intro"><p>Biên bản bàn giao thiết bị</p><h1>Thông tin bàn giao</h1><p>Điền đầy đủ các trường bên dưới. Nội dung trách nhiệm do người nhập cung cấp, không được tự bổ sung.</p></div>
@@ -42,6 +42,8 @@
         <p id="draft-notice"></p>
         <div class="draft-paper"><h3 id="draft-title" tabindex="-1"></h3><div id="draft-content"></div></div>
         <p id="draft-meta" class="hint"></p>
+        <button type="button" id="download-docx" aria-describedby="draft-notice" disabled>Tải Word demo</button>
+        <p id="export-status" role="status" aria-live="polite"></p>
       </section>
     </article>
   </main>

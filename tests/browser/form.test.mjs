@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { once } from 'node:events';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { execFileSync } from 'node:child_process';
 import { createApp } from '../../src/app.ts';
 import { openBrowser, waitFor } from './chrome.mjs';
 
@@ -289,6 +293,147 @@ async function generateDraft() {
   await browser.evaluate('document.querySelector("#generate-draft").click()');
   await waitFor(browser, '!document.querySelector("#generate-draft").disabled');
 }
+
+async function readyWord() {
+  await load(); await fill(); await submit();
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await generateDraft();
+  assert.equal(await browser.evaluate('document.querySelector("#download-docx")?.disabled'), false);
+}
+async function downloadDirectory(run) {
+  const directory = mkdtempSync(join(tmpdir(), 'vanban-word-download-'));
+  try {
+    await browser.send('Browser.setDownloadBehavior', {behavior:'allow',downloadPath:directory});
+    await run(directory);
+  } finally {
+    await browser.send('Browser.setDownloadBehavior', {behavior:'deny'});
+    rmSync(directory, {recursive:true,force:true});
+  }
+}
+async function downloadWord() {
+  await browser.evaluate('document.querySelector("#download-docx").click()');
+  await waitFor(browser, '!document.querySelector("#download-docx").disabled');
+}
+async function finishedWord(directory) {
+  const file = join(directory, 'VanBanAI-Handover-Demo.docx');
+  for (let i=0; !existsSync(file) && i<100; i++) await delay(50);
+  assert.equal(readFileSync(file).subarray(0,2).toString(), 'PK');
+  execFileSync('unzip', ['-t',file]);
+  return file;
+}
+async function observeWord(holdBody=false) {
+  // Observe real fetch/body completion and native anchor clicks; no fake response.
+  await browser.evaluate(`(() => {
+    window.wordFinished=false; window.wordBodyStarted=false; window.wordClicks=0;
+    const click=HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click=function(...args){if(this.download)window.wordClicks++;return Reflect.apply(click,this,args)};
+    const nativeFetch=window.fetch;
+    window.fetch=async(...args)=>{
+      const response=await nativeFetch(...args);
+      if(args[0]!=='/api/handovers/docx')return response;
+      const blob=response.blob.bind(response);
+      response.blob=async()=>{
+        window.wordBodyStarted=true;
+        const body=await blob();
+        if(${holdBody})await new Promise(resolve=>window.releaseWordBody=resolve);
+        setTimeout(()=>window.wordFinished=true,0);
+        return body;
+      };
+      setTimeout(()=>{if(!window.wordBodyStarted)window.wordFinished=true},0);
+      return response;
+    };
+  })()`);
+}
+
+test('downloads Word from the displayed draft and invalidates it after edits', async () => {
+  await load();
+  assert.equal(await browser.evaluate('document.querySelector("#download-docx")?.disabled'), true);
+  await readyWord();
+  const unicode = 'Tiếng Việt 😀 <A> & "B"\nDòng hai 𠀀';
+  await set('purpose',unicode); await set('items.0.name','Thiết bị giả 😀 <&>');
+  await submit(); await browser.evaluate('document.querySelector("#confirm-facts").click()'); await generateDraft();
+  await downloadDirectory(async directory => {
+    await downloadWord();
+    const file = await finishedWord(directory);
+    const xml = execFileSync('unzip', ['-p',file,'word/document.xml'],{encoding:'utf8'});
+    const parsed = await browser.evaluate(`(() => {
+      const doc=new DOMParser().parseFromString(${JSON.stringify(xml)},'application/xml');
+      return {error:doc.querySelector('parsererror')?.textContent||'',
+        paragraphs:Array.from(doc.getElementsByTagNameNS('*','p'),p=>Array.from(p.getElementsByTagNameNS('*','r'),r=>
+          Array.from(r.children,e=>e.localName==='br'?'\\n':e.localName==='t'?e.textContent:'').join('')).join(''))};
+    })()`);
+    assert.equal(parsed.error,'');
+    assert(parsed.paragraphs.includes(unicode));
+    assert(parsed.paragraphs.includes('Thiết bị giả 😀 <&>'));
+    assert.equal(await browser.evaluate(`new DOMParser().parseFromString('<x>\\u0000</x>','application/xml').querySelector('parsererror') !== null`),true);
+    assert.match(await browser.evaluate('document.querySelector("#export-status").textContent'), /Đã gửi file Word demo/);
+    await screenshot('word-download', '#draft-panel');
+  });
+  await set('place', 'Phòng vừa đổi');
+  assert.equal(await browser.evaluate('document.querySelector("#download-docx").disabled'), true);
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), true);
+});
+
+test('does not download a delayed Word response after the facts change', async () => {
+  await readyWord();
+  await observeWord();
+  await downloadDirectory(async directory => {
+    await browser.send('Fetch.enable', {patterns:[{urlPattern:'*/api/handovers/docx',requestStage:'Response'}]});
+    try {
+      const paused = browser.nextEvent('Fetch.requestPaused');
+      await browser.evaluate('document.querySelector("#download-docx").click()');
+      assert.equal((await paused).responseStatusCode, 200);
+      await set('items.0.quantity', '2');
+    } finally { await browser.send('Fetch.disable'); }
+    await waitFor(browser, 'window.wordFinished');
+    assert.equal(await browser.evaluate('window.wordClicks'),0);
+    assert.deepEqual(readdirSync(directory), []);
+    assert.equal(await browser.evaluate('document.querySelector("#download-docx").disabled'), true);
+    assert.doesNotMatch(await browser.evaluate('document.querySelector("#result").textContent'), /Đã gửi file/);
+  });
+});
+
+test('does not download a Word body that finishes after revalidation', async () => {
+  await readyWord(); await observeWord(true);
+  await downloadDirectory(async directory => {
+    await browser.evaluate('document.querySelector("#download-docx").click()');
+    await waitFor(browser, 'typeof window.releaseWordBody === "function"');
+    await submit();
+    await browser.evaluate('window.releaseWordBody()');
+    await waitFor(browser, 'window.wordFinished');
+    assert.equal(await browser.evaluate('window.wordClicks'),0);
+    assert.deepEqual(readdirSync(directory),[]);
+    assert.equal(await browser.evaluate('document.querySelector("#download-docx").disabled'),true);
+  });
+});
+
+test('retries Word after a network failure but rejects an obsolete preview', async () => {
+  await readyWord();
+  await browser.send('Network.enable');
+  await browser.send('Network.emulateNetworkConditions', {offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+  try {
+    await downloadWord();
+    assert.match(await browser.evaluate('document.querySelector("#export-status").textContent'), /thử lại/);
+    assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), false);
+  } finally { await browser.send('Network.emulateNetworkConditions', {offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1}); }
+  await downloadDirectory(async directory => {
+    await downloadWord();
+    await finishedWord(directory);
+  });
+  await browser.send('Fetch.enable', {patterns:[{urlPattern:'*/api/handovers/docx',requestStage:'Request'}]});
+  try {
+    const paused = browser.nextEvent('Fetch.requestPaused');
+    await browser.evaluate('document.querySelector("#download-docx").click()');
+    const request = await paused;
+    const body = JSON.parse(request.request.postData);
+    body.template_version = 'obsolete-demo';
+    await browser.send('Fetch.continueRequest', {requestId:request.requestId,postData:Buffer.from(JSON.stringify(body)).toString('base64')});
+    await waitFor(browser, 'document.querySelector("#review").hidden');
+    assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), true);
+    assert.match(await browser.evaluate('document.querySelector("#result").textContent'), /tạo lại bản nháp/);
+    assert.equal(await value('place'), facts.place);
+  } finally { await browser.send('Fetch.disable'); }
+});
 
 test('creates readable demo text and equipment table only after explicit confirmation', async () => {
   await load();

@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createApp } from '../src/app.ts';
+import { buildHandoverDraft } from '../src/handover-draft.ts';
 
 const facts = () => JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
 let server, base;
@@ -147,4 +148,33 @@ test('draft endpoint preserves validation, media, body-size and local-Origin bou
   await failure(await draft('{}', {'Content-Type':'text/plain'}), 415, 'unsupported_media_type');
   await failure(await draft('{}', {Origin:'https://attacker.invalid'}), 403, 'forbidden_origin');
   await failure(await draft(JSON.stringify({value:'x'.repeat(103000)})), 413, 'payload_too_large');
+});
+
+test('downloads Word only for the matching validated demo draft', async () => {
+  const input = facts(); const draft = buildHandoverDraft(input).draft;
+  const body = {facts:input,facts_digest:draft.facts_digest,template_version:draft.template_version};
+  const send = (data, headers={}) => fetch(base+'/api/handovers/docx', {method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
+  const res = await send(body);
+  assert.equal(res.status,200);
+  assert.equal(res.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  assert.match(res.headers.get('content-disposition'), /attachment; filename="VanBanAI-Handover-Demo.docx"/);
+  assert.equal(Buffer.from(await res.arrayBuffer()).subarray(0,2).toString(),'PK');
+  await failure(await send({...body,facts_digest:'0'.repeat(64)}),409,'draft_mismatch');
+  await failure(await send({...body,facts:{}}),422,'required');
+  await failure(await send({}),400,'invalid_export_request');
+  await failure(await send(body,{Origin:'https://attacker.invalid'}),403,'forbidden_origin');
+});
+
+test('rejects XML-unsafe facts consistently before confirmation, drafting and export', async () => {
+  const input=facts(); input.purpose='Trước\u0000sau'; input.items[0].serial='X\uD800Y';
+  for (const route of ['validate','drafts','docx']) {
+    const body=route==='docx'?{facts:input,facts_digest:'0'.repeat(64),template_version:'handover-demo-v1'}:input;
+    const response=await fetch(base+'/api/handovers/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    assert.equal(response.status,422);
+    const json=await response.json();
+    assert.deepEqual(json.errors.map(e=>({code:e.code,path:e.path})),[
+      {code:'invalid_text',path:['purpose']},{code:'invalid_text',path:['items',0,'serial']},
+    ]);
+    assert.equal(Object.hasOwn(json,'draft'),false);
+  }
 });

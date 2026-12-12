@@ -106,3 +106,28 @@ test('reports one actionable date error even when both format and calendar check
     assert.deepEqual(codes(input), [{ code, path: ['handover_date'] }]);
   }
 });
+
+test('rejects XML-forbidden or ill-formed Unicode before review with exact field errors', () => {
+  for (const invalid of ['\u0000','\u000B','\u001F','\uFFFE','\uFFFF','\uD800','\uDC00']) {
+    const input = facts();
+    input.purpose = 'Trước'+invalid+'sau';
+    input.delivering_party.name = invalid+'Tên giả';
+    input.items[0].serial = 'SERIAL'+invalid;
+    assert.deepEqual(codes(input), [
+      {code:'invalid_text',path:['purpose']},
+      {code:'invalid_text',path:['delivering_party','name']},
+      {code:'invalid_text',path:['items',0,'serial']},
+    ]);
+  }
+  const input = facts(); input.place = '\u000B';
+  assert.deepEqual(codes(input), [{code:'invalid_text',path:['place']}]);
+});
+
+test('preserves allowed XML Unicode, emoji, Vietnamese, tabs and newlines', () => {
+  const input = facts();
+  input.purpose = 'Tiếng Việt 😀 <A> & B\tC\r\nD';
+  input.items[0].name = 'Máy giả 𠀀';
+  const result = validateHandoverInput(input);
+  assert.equal(result.success,true);
+  assert.deepEqual(result.data,input);
+});
