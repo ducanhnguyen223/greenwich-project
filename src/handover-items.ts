@@ -1,7 +1,7 @@
 import { z } from 'zod';
+import { handoverTextSchema as text } from './handover-text.ts';
 
 // Item contract adapted from the local VanBanAI prototype, src/schema.ts at c4d79c1.
-const text = z.string().trim().min(1).max(2000);
 
 export const handoverItemsSchema = z.array(z.strictObject({
   asset_id: text,

@@ -164,3 +164,17 @@ test('downloads Word only for the matching validated demo draft', async () => {
   await failure(await send({}),400,'invalid_export_request');
   await failure(await send(body,{Origin:'https://attacker.invalid'}),403,'forbidden_origin');
 });
+
+test('rejects XML-unsafe facts consistently before confirmation, drafting and export', async () => {
+  const input=facts(); input.purpose='Trước\u0000sau'; input.items[0].serial='X\uD800Y';
+  for (const route of ['validate','drafts','docx']) {
+    const body=route==='docx'?{facts:input,facts_digest:'0'.repeat(64),template_version:'handover-demo-v1'}:input;
+    const response=await fetch(base+'/api/handovers/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    assert.equal(response.status,422);
+    const json=await response.json();
+    assert.deepEqual(json.errors.map(e=>({code:e.code,path:e.path})),[
+      {code:'invalid_text',path:['purpose']},{code:'invalid_text',path:['items',0,'serial']},
+    ]);
+    assert.equal(Object.hasOwn(json,'draft'),false);
+  }
+});

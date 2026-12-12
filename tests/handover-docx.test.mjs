@@ -78,3 +78,17 @@ test('keeps all thirty equipment rows and the last record in the Word table', as
   assert.equal((xml.match(/<w:tr[ >]/g)||[]).length,31);
   assert(xml.includes('TB-30')); assert.match(xml, />30<\/w:t>/);
 });
+
+test('never exports XML-forbidden controls or replaces broken Unicode in confirmed facts', async () => {
+  const valid = request();
+  for (const invalid of ['\u0000','\u000B','\uD800','\uDC00']) {
+    const input = facts(); input.purpose = 'Trước'+invalid+'sau'; input.items[0].name += invalid;
+    const result = await buildHandoverDocx({...valid,facts:input});
+    assert.equal(result.success,false);
+    assert.equal(result.status,422);
+    assert.deepEqual(result.errors.map(e=>({code:e.code,path:e.path})),[
+      {code:'invalid_text',path:['purpose']},{code:'invalid_text',path:['items',0,'name']},
+    ]);
+    assert.equal(Object.hasOwn(result,'buffer'),false);
+  }
+});

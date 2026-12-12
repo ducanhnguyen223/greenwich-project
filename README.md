@@ -102,7 +102,7 @@ The browser form validates/reviews/confirms facts, creates a readable template-b
 
 ### Kiểm tra local / Local checks
 
-Node.js 22.18+:
+Node.js 22.18.x–22.x, 24.x or 26+ (CI checks 22.18.0 and 26.4.0):
 
 ```bash
 npm ci
@@ -203,6 +203,8 @@ Sau khi xem bản nháp, chọn **Tải Word demo**. Nút chỉ dùng snapshot �
 `POST /api/handovers/docx` nhận `{ facts, facts_digest, template_version }`, trong đó digest và phiên bản lấy từ bản nháp vừa tạo. Server kiểm tra lại facts, dựng lại bản nháp chuẩn rồi so khớp hai trường này; không nhận HTML, blocks tùy ý hoặc trạng thái "đã duyệt" từ client. Thành công trả file `VanBanAI-Handover-Demo.docx`; envelope sai trả 400, facts sai trả 422, snapshot/mẫu không khớp trả 409. Các giới hạn local Host/Origin, JSON 100 KB và không lưu dữ liệu vẫn áp dụng.
 
 The renderer uses pinned `docx` 9.7.2, with A4/Times New Roman typography and a repeating table header adapted from prototype `src/render.ts` at `c4d79c1`. It preserves supplied text, multiline Vietnamese and all equipment rows. Header/body label the document **DEMO, chưa duyệt**; the footer identifies the template and a short facts digest. It does not invent signatures, obligations or legal references. DOCX is editable, so this digest is not tamper protection, a consent signature, approval or legal certification; ZIP bytes need not be deterministic.
+
+Text fields share an [XML 1.0 character policy](https://www.w3.org/TR/xml/#charsets) before trimming, confirmation and digest generation: forbidden controls, U+FFFE/U+FFFF and lone surrogates produce field-level `invalid_text` errors. They are never silently removed/replaced only during export. Vietnamese, valid emoji/supplementary characters, tabs and line breaks remain allowed; existing edge trimming and length limits still apply.
 
 Focused checks: `node --test tests/handover-docx.test.mjs` and `node --test tests/app.test.mjs`. ZIP/XML/content tests do not prove page layout in Word; page-by-page render QA is a separate delivery gate. No PDF download, AI generation or persisted approval is added here.
 

@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync, mkdtempSync, existsSync, readdirSync, rmSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { execFileSync } from 'node:child_process';
 import { createApp } from '../../src/app.ts';
 import { openBrowser, waitFor } from './chrome.mjs';
 
@@ -313,16 +314,58 @@ async function downloadWord() {
   await browser.evaluate('document.querySelector("#download-docx").click()');
   await waitFor(browser, '!document.querySelector("#download-docx").disabled');
 }
+async function finishedWord(directory) {
+  const file = join(directory, 'VanBanAI-Handover-Demo.docx');
+  for (let i=0; !existsSync(file) && i<100; i++) await delay(50);
+  assert.equal(readFileSync(file).subarray(0,2).toString(), 'PK');
+  execFileSync('unzip', ['-t',file]);
+  return file;
+}
+async function observeWord(holdBody=false) {
+  // Observe real fetch/body completion and native anchor clicks; no fake response.
+  await browser.evaluate(`(() => {
+    window.wordFinished=false; window.wordBodyStarted=false; window.wordClicks=0;
+    const click=HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click=function(...args){if(this.download)window.wordClicks++;return Reflect.apply(click,this,args)};
+    const nativeFetch=window.fetch;
+    window.fetch=async(...args)=>{
+      const response=await nativeFetch(...args);
+      if(args[0]!=='/api/handovers/docx')return response;
+      const blob=response.blob.bind(response);
+      response.blob=async()=>{
+        window.wordBodyStarted=true;
+        const body=await blob();
+        if(${holdBody})await new Promise(resolve=>window.releaseWordBody=resolve);
+        setTimeout(()=>window.wordFinished=true,0);
+        return body;
+      };
+      setTimeout(()=>{if(!window.wordBodyStarted)window.wordFinished=true},0);
+      return response;
+    };
+  })()`);
+}
 
 test('downloads Word from the displayed draft and invalidates it after edits', async () => {
   await load();
   assert.equal(await browser.evaluate('document.querySelector("#download-docx")?.disabled'), true);
   await readyWord();
+  const unicode = 'Tiếng Việt 😀 <A> & "B"\nDòng hai 𠀀';
+  await set('purpose',unicode); await set('items.0.name','Thiết bị giả 😀 <&>');
+  await submit(); await browser.evaluate('document.querySelector("#confirm-facts").click()'); await generateDraft();
   await downloadDirectory(async directory => {
     await downloadWord();
-    const file = join(directory, 'VanBanAI-Handover-Demo.docx');
-    for (let i=0; !existsSync(file) && i<100; i++) await delay(50);
-    assert.equal(readFileSync(file).subarray(0,2).toString(), 'PK');
+    const file = await finishedWord(directory);
+    const xml = execFileSync('unzip', ['-p',file,'word/document.xml'],{encoding:'utf8'});
+    const parsed = await browser.evaluate(`(() => {
+      const doc=new DOMParser().parseFromString(${JSON.stringify(xml)},'application/xml');
+      return {error:doc.querySelector('parsererror')?.textContent||'',
+        paragraphs:Array.from(doc.getElementsByTagNameNS('*','p'),p=>Array.from(p.getElementsByTagNameNS('*','r'),r=>
+          Array.from(r.children,e=>e.localName==='br'?'\\n':e.localName==='t'?e.textContent:'').join('')).join(''))};
+    })()`);
+    assert.equal(parsed.error,'');
+    assert(parsed.paragraphs.includes(unicode));
+    assert(parsed.paragraphs.includes('Thiết bị giả 😀 <&>'));
+    assert.equal(await browser.evaluate(`new DOMParser().parseFromString('<x>\\u0000</x>','application/xml').querySelector('parsererror') !== null`),true);
     assert.match(await browser.evaluate('document.querySelector("#export-status").textContent'), /Đã gửi file Word demo/);
     await screenshot('word-download', '#draft-panel');
   });
@@ -333,6 +376,7 @@ test('downloads Word from the displayed draft and invalidates it after edits', a
 
 test('does not download a delayed Word response after the facts change', async () => {
   await readyWord();
+  await observeWord();
   await downloadDirectory(async directory => {
     await browser.send('Fetch.enable', {patterns:[{urlPattern:'*/api/handovers/docx',requestStage:'Response'}]});
     try {
@@ -341,10 +385,25 @@ test('does not download a delayed Word response after the facts change', async (
       assert.equal((await paused).responseStatusCode, 200);
       await set('items.0.quantity', '2');
     } finally { await browser.send('Fetch.disable'); }
-    await delay(300);
+    await waitFor(browser, 'window.wordFinished');
+    assert.equal(await browser.evaluate('window.wordClicks'),0);
     assert.deepEqual(readdirSync(directory), []);
     assert.equal(await browser.evaluate('document.querySelector("#download-docx").disabled'), true);
     assert.doesNotMatch(await browser.evaluate('document.querySelector("#result").textContent'), /Đã gửi file/);
+  });
+});
+
+test('does not download a Word body that finishes after revalidation', async () => {
+  await readyWord(); await observeWord(true);
+  await downloadDirectory(async directory => {
+    await browser.evaluate('document.querySelector("#download-docx").click()');
+    await waitFor(browser, 'typeof window.releaseWordBody === "function"');
+    await submit();
+    await browser.evaluate('window.releaseWordBody()');
+    await waitFor(browser, 'window.wordFinished');
+    assert.equal(await browser.evaluate('window.wordClicks'),0);
+    assert.deepEqual(readdirSync(directory),[]);
+    assert.equal(await browser.evaluate('document.querySelector("#download-docx").disabled'),true);
   });
 });
 
@@ -359,8 +418,7 @@ test('retries Word after a network failure but rejects an obsolete preview', asy
   } finally { await browser.send('Network.emulateNetworkConditions', {offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1}); }
   await downloadDirectory(async directory => {
     await downloadWord();
-    for (let i=0; readdirSync(directory).length===0 && i<100; i++) await delay(50);
-    assert(readdirSync(directory).length > 0);
+    await finishedWord(directory);
   });
   await browser.send('Fetch.enable', {patterns:[{urlPattern:'*/api/handovers/docx',requestStage:'Request'}]});
   try {
