@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { once } from 'node:events';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createApp } from '../../src/app.ts';
 import { openBrowser, waitFor } from './chrome.mjs';
 
@@ -289,6 +292,90 @@ async function generateDraft() {
   await browser.evaluate('document.querySelector("#generate-draft").click()');
   await waitFor(browser, '!document.querySelector("#generate-draft").disabled');
 }
+
+async function readyWord() {
+  await load(); await fill(); await submit();
+  await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await generateDraft();
+  assert.equal(await browser.evaluate('document.querySelector("#download-docx")?.disabled'), false);
+}
+async function downloadDirectory(run) {
+  const directory = mkdtempSync(join(tmpdir(), 'vanban-word-download-'));
+  try {
+    await browser.send('Browser.setDownloadBehavior', {behavior:'allow',downloadPath:directory});
+    await run(directory);
+  } finally {
+    await browser.send('Browser.setDownloadBehavior', {behavior:'deny'});
+    rmSync(directory, {recursive:true,force:true});
+  }
+}
+async function downloadWord() {
+  await browser.evaluate('document.querySelector("#download-docx").click()');
+  await waitFor(browser, '!document.querySelector("#download-docx").disabled');
+}
+
+test('downloads Word from the displayed draft and invalidates it after edits', async () => {
+  await load();
+  assert.equal(await browser.evaluate('document.querySelector("#download-docx")?.disabled'), true);
+  await readyWord();
+  await downloadDirectory(async directory => {
+    await downloadWord();
+    const file = join(directory, 'VanBanAI-Handover-Demo.docx');
+    for (let i=0; !existsSync(file) && i<100; i++) await delay(50);
+    assert.equal(readFileSync(file).subarray(0,2).toString(), 'PK');
+    assert.match(await browser.evaluate('document.querySelector("#export-status").textContent'), /Đã gửi file Word demo/);
+    await screenshot('word-download', '#draft-panel');
+  });
+  await set('place', 'Phòng vừa đổi');
+  assert.equal(await browser.evaluate('document.querySelector("#download-docx").disabled'), true);
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), true);
+});
+
+test('does not download a delayed Word response after the facts change', async () => {
+  await readyWord();
+  await downloadDirectory(async directory => {
+    await browser.send('Fetch.enable', {patterns:[{urlPattern:'*/api/handovers/docx',requestStage:'Response'}]});
+    try {
+      const paused = browser.nextEvent('Fetch.requestPaused');
+      await browser.evaluate('document.querySelector("#download-docx").click()');
+      assert.equal((await paused).responseStatusCode, 200);
+      await set('items.0.quantity', '2');
+    } finally { await browser.send('Fetch.disable'); }
+    await delay(300);
+    assert.deepEqual(readdirSync(directory), []);
+    assert.equal(await browser.evaluate('document.querySelector("#download-docx").disabled'), true);
+    assert.doesNotMatch(await browser.evaluate('document.querySelector("#result").textContent'), /Đã gửi file/);
+  });
+});
+
+test('retries Word after a network failure but rejects an obsolete preview', async () => {
+  await readyWord();
+  await browser.send('Network.enable');
+  await browser.send('Network.emulateNetworkConditions', {offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+  try {
+    await downloadWord();
+    assert.match(await browser.evaluate('document.querySelector("#export-status").textContent'), /thử lại/);
+    assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), false);
+  } finally { await browser.send('Network.emulateNetworkConditions', {offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1}); }
+  await downloadDirectory(async directory => {
+    await downloadWord();
+    for (let i=0; readdirSync(directory).length===0 && i<100; i++) await delay(50);
+    assert(readdirSync(directory).length > 0);
+  });
+  await browser.send('Fetch.enable', {patterns:[{urlPattern:'*/api/handovers/docx',requestStage:'Request'}]});
+  try {
+    const paused = browser.nextEvent('Fetch.requestPaused');
+    await browser.evaluate('document.querySelector("#download-docx").click()');
+    const request = await paused;
+    const body = JSON.parse(request.request.postData);
+    body.template_version = 'obsolete-demo';
+    await browser.send('Fetch.continueRequest', {requestId:request.requestId,postData:Buffer.from(JSON.stringify(body)).toString('base64')});
+    await waitFor(browser, 'document.querySelector("#review").hidden');
+    assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'), true);
+    assert.match(await browser.evaluate('document.querySelector("#result").textContent'), /tạo lại bản nháp/);
+    assert.equal(await value('place'), facts.place);
+  } finally { await browser.send('Fetch.disable'); }
+});
 
 test('creates readable demo text and equipment table only after explicit confirmation', async () => {
   await load();

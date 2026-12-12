@@ -98,7 +98,7 @@ This public repository includes a document-type catalog, TypeScript/Zod handover
 
 Equipment validation rejects duplicate asset IDs using NFC normalization, edge trimming, and case-insensitive comparison. Errors identify the `asset_id` field of every later occurrence. Output IDs retain their case and Unicode representation apart from existing edge trimming; accents and internal whitespace are not removed. Matching equipment descriptions with different IDs remain valid.
 
-The browser form validates/reviews/confirms facts and creates a readable template-based demo draft through the API. There is no persistence, database, AI/RAG, or file export yet. The sections above describe proposed scope, not completed features.
+The browser form validates/reviews/confirms facts, creates a readable template-based demo draft and downloads a matching editable DOCX through the API. There is no persistence, database, AI/RAG or PDF download yet. The sections above describe proposed scope, not completed features.
 
 ### Kiểm tra local / Local checks
 
@@ -180,7 +180,7 @@ Browser checks require installed Google Chrome: the standard macOS application p
 
 ### Bản nháp demo / Template-based draft
 
-Sau **Xác nhận dữ kiện**, chọn **Tạo bản nháp demo** để xem biên bản gồm số/ngày/địa điểm, các bên, bảng thiết bị, mục đích và trách nhiệm đã nhập. Chưa AI, chưa duyệt nội dung hoặc tải Word/PDF. Sửa dữ kiện, kiểm tra lại hoặc reload sẽ xóa nháp cũ; phản hồi đến trễ không được hiển thị cho dữ kiện mới. Khi tạo nháp lỗi, input đã xác nhận vẫn giữ để thử lại.
+Sau **Xác nhận dữ kiện**, chọn **Tạo bản nháp demo** để xem biên bản gồm số/ngày/địa điểm, các bên, bảng thiết bị, mục đích và trách nhiệm đã nhập. Chưa AI hoặc duyệt nội dung. Sửa dữ kiện, kiểm tra lại hoặc reload sẽ xóa nháp cũ; phản hồi đến trễ không được hiển thị cho dữ kiện mới. Khi tạo nháp lỗi, input đã xác nhận vẫn giữ để thử lại.
 
 `POST /api/handovers/drafts` nhận facts trực tiếp, kiểm tra lại bằng validator hiện có rồi trả `{ success: true, draft }` (HTTP 200) hoặc errors (422). Cùng giới hạn JSON 100 KB, media và local Host/Origin như endpoint validate. Ví dụ với fixture giả:
 
@@ -192,9 +192,19 @@ The draft has typed paragraph/heading/table blocks, `status: review_required`, `
 
 Retry scope: submitting `/api/handovers/validate` again invalidates review, confirmation and draft. Retrying `/api/handovers/drafts` after a network/transport failure retains the unchanged confirmed snapshot but discards any previous draft; it does not confer document approval. Any actual edit still requires validation and confirmation again.
 
-Section order and field-only narrative are adapted from the local prototype `src/render.ts`/`src/schema.ts` at `c4d79c1`. No whole frontend, legal corpus, AI provider or DOCX dependency is imported. The endpoint is stateless and callable directly with valid synthetic facts; UI confirmation is not server-side approval. A digest identifies the facts, not a signature or proof of consent. This is not legally verified, persisted, production-ready, or a completed Core/Document microservice split.
+Section order and field-only narrative are adapted from the local prototype `src/render.ts`/`src/schema.ts` at `c4d79c1`. No whole frontend, legal corpus or AI provider is imported. The endpoint is stateless and callable directly with valid synthetic facts; UI confirmation is not server-side approval. A digest identifies the facts, not a signature or proof of consent. This is not legally verified, persisted, production-ready, or a completed Core/Document microservice split.
 
 Focused checks: `node --test tests/handover-draft.test.mjs` and `node --test tests/app.test.mjs`; `npm run test:web` covers preview, safe text, offline retry and discarded stale responses.
+
+### Tải Word demo / Demo DOCX export
+
+Sau khi xem bản nháp, chọn **Tải Word demo**. Nút chỉ dùng snapshot đang hiển thị; sửa dữ kiện, kiểm tra lại hoặc tạo nháp mới sẽ vô hiệu hóa bản tải cũ. Mất mạng có thể thử lại khi dữ kiện không đổi; nếu mẫu/snapshot đã đổi thì phải kiểm tra và tạo lại nháp. Trình duyệt nhận file không có nghĩa người dùng đã lưu hoặc duyệt nội dung.
+
+`POST /api/handovers/docx` nhận `{ facts, facts_digest, template_version }`, trong đó digest và phiên bản lấy từ bản nháp vừa tạo. Server kiểm tra lại facts, dựng lại bản nháp chuẩn rồi so khớp hai trường này; không nhận HTML, blocks tùy ý hoặc trạng thái "đã duyệt" từ client. Thành công trả file `VanBanAI-Handover-Demo.docx`; envelope sai trả 400, facts sai trả 422, snapshot/mẫu không khớp trả 409. Các giới hạn local Host/Origin, JSON 100 KB và không lưu dữ liệu vẫn áp dụng.
+
+The renderer uses pinned `docx` 9.7.2, with A4/Times New Roman typography and a repeating table header adapted from prototype `src/render.ts` at `c4d79c1`. It preserves supplied text, multiline Vietnamese and all equipment rows. Header/body label the document **DEMO, chưa duyệt**; the footer identifies the template and a short facts digest. It does not invent signatures, obligations or legal references. DOCX is editable, so this digest is not tamper protection, a consent signature, approval or legal certification; ZIP bytes need not be deterministic.
+
+Focused checks: `node --test tests/handover-docx.test.mjs` and `node --test tests/app.test.mjs`. ZIP/XML/content tests do not prove page layout in Word; page-by-page render QA is a separate delivery gate. No PDF download, AI generation or persisted approval is added here.
 
 ## Tài liệu tham khảo / References
 

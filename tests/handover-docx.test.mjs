@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { buildHandoverDraft } from '../src/handover-draft.ts';
+import { buildHandoverDocx } from '../src/handover-docx.ts';
+
+const facts = () => JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
+const request = (input=facts()) => {
+  const draft = buildHandoverDraft(input).draft;
+  return {facts:input,facts_digest:draft.facts_digest,template_version:draft.template_version};
+};
+function member(buffer, name) {
+  const dir = mkdtempSync(join(tmpdir(), 'vanban-docx-test-'));
+  try {
+    const file = join(dir, 'demo.docx'); writeFileSync(file, buffer);
+    execFileSync('unzip', ['-t', file]);
+    return execFileSync('unzip', ['-p', file, name], {encoding:'utf8',maxBuffer:2000000});
+  } finally { rmSync(dir, {recursive:true,force:true}); }
+}
+
+test('exports an editable DOCX with exact preview content and visible demo boundaries', async () => {
+  const result = await buildHandoverDocx(request());
+  assert.equal(result.success, true);
+  assert(Buffer.isBuffer(result.buffer));
+  const xml = member(result.buffer, 'word/document.xml');
+  for (const text of ['Biên bản bàn giao thiết bị','Số biên bản: DEMO-01','08/12/2026',
+    'Người giao giả','Người nhận giả','TB-01','Laptop mẫu','DEMO','Chiếc','Tốt',
+    'Sử dụng thiết bị giả lập','Nội dung trách nhiệm giả do người nhập cung cấp','BẢN NHÁP DEMO']) assert(xml.includes(text), text);
+  assert.equal((xml.match(/Nội dung trách nhiệm giả do người nhập cung cấp/g)||[]).length, 1);
+  assert.doesNotMatch(xml, /đã ký|đã phê duyệt|bồi thường/);
+  assert.match(xml, /w:tblHeader/);
+  assert.match(xml, /w:pgSz[^>]*w:w="11906"[^>]*w:h="16838"/);
+  assert.match(member(result.buffer, 'word/styles.xml'), /Times New Roman/);
+  assert.match(member(result.buffer, 'word/header1.xml'), /DEMO/);
+});
+
+test('preserves multiline Vietnamese and safely escapes XML characters without mutating facts', async () => {
+  const input = facts();
+  input.purpose = 'Dùng thử <A> & "B"\nKhông chuyển sở hữu.';
+  input.responsibilities = 'Giữ nguyên ngoại lệ: không tự thêm nghĩa vụ.';
+  input.items.push({...input.items[0],asset_id:'TB-Ắ',quantity:17});
+  const before = structuredClone(input);
+  const result = await buildHandoverDocx(request(input));
+  assert.equal(result.success, true);
+  const xml = member(result.buffer,'word/document.xml');
+  assert.match(xml, /Dùng thử &lt;A&gt; &amp;/);
+  assert.match(xml, /w:br/);
+  assert(xml.includes('Không chuyển sở hữu.'));
+  assert(xml.includes('TB-Ắ')); assert.match(xml, />17<\/w:t>/);
+  assert.deepEqual(input, before);
+});
+
+test('refuses malformed envelopes, invalid facts and mismatched preview snapshots', async () => {
+  for (const [input,status,code] of [
+    [{},400,'invalid_export_request'],
+    [{...request(),approved:true},400,'invalid_export_request'],
+    [{...request(),facts:{}},422,'required'],
+    [{...request(),facts_digest:'0'.repeat(64)},409,'draft_mismatch'],
+    [{...request(),template_version:'old-template'},409,'draft_mismatch'],
+    [{...request(),facts:{...facts(),place:'Đã sửa'}},409,'draft_mismatch'],
+  ]) {
+    const result = await buildHandoverDocx(input);
+    assert.equal(result.success,false); assert.equal(result.status,status);
+    assert.equal(result.errors[0].code,code);
+    assert.equal(Object.hasOwn(result,'buffer'),false);
+  }
+});
+
+test('keeps all thirty equipment rows and the last record in the Word table', async () => {
+  const input = facts();
+  input.items = Array.from({length:30},(_,i)=>({...input.items[0],asset_id:'TB-'+String(i+1).padStart(2,'0'),quantity:i+1}));
+  const result = await buildHandoverDocx(request(input));
+  assert.equal(result.success,true);
+  const xml = member(result.buffer,'word/document.xml');
+  assert.equal((xml.match(/<w:tr[ >]/g)||[]).length,31);
+  assert(xml.includes('TB-30')); assert.match(xml, />30<\/w:t>/);
+});

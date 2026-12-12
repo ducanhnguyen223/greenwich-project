@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler, type Request, type RequestHandler, t
 import { fileURLToPath } from 'node:url';
 import { validateHandoverInput } from './handover-input.ts';
 import { buildHandoverDraft } from './handover-draft.ts';
+import { buildHandoverDocx } from './handover-docx.ts';
 
 const fail = (res: Response, status: number, code: string, message: string) =>
   res.status(status).json({ success: false, errors: [{ code, path: [], message }] });
@@ -39,6 +40,12 @@ export function createApp() {
   app.post('/api/handovers/drafts', jsonBody, (req: Request, res: Response) => {
     const result = buildHandoverDraft(req.body);
     res.status(result.success ? 200 : 422).json(result);
+  });
+  app.post('/api/handovers/docx', jsonBody, async (req: Request, res: Response) => {
+    const result = await buildHandoverDocx(req.body);
+    if (!result.success) return res.status(result.status).json({success:false,errors:result.errors});
+    res.set({'X-Facts-Digest':result.facts_digest,'X-Template-Version':result.template_version});
+    return res.attachment('VanBanAI-Handover-Demo.docx').send(result.buffer);
   });
   app.use(express.static(fileURLToPath(new URL('../web/', import.meta.url)), { dotfiles: 'deny' }));
   app.use((_req, res) => fail(res, 404, 'not_found', 'Không có endpoint này.'));

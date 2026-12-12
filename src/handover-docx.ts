@@ -1,0 +1,57 @@
+import { z } from 'zod';
+import { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType,
+  AlignmentType, HeadingLevel, Header, Footer, PageNumber, BorderStyle, TableLayoutType, VerticalAlign } from 'docx';
+import { buildHandoverDraft } from './handover-draft.ts';
+
+const exportRequest = z.strictObject({facts:z.unknown(),facts_digest:z.string().regex(/^[a-f0-9]{64}$/),template_version:z.string().min(1)});
+const failure = (status:number, code:string, message:string) =>
+  ({success:false as const,status,errors:[{code,path:[],message}]});
+const paragraph = (text:string, size=24, bold=false) => new Paragraph({
+  spacing:{after:100,line:276}, keepLines:false, wordWrap:true,
+  children:text.split(/\r\n|\r|\n/).map((line,index)=>new TextRun({text:line,break:index?1:0,font:'Times New Roman',size,bold,color:'000000'})),
+});
+
+export async function buildHandoverDocx(input:unknown) {
+  const parsed = exportRequest.safeParse(input);
+  if (!parsed.success) return failure(400,'invalid_export_request','Yêu cầu tải Word không hợp lệ.');
+  const result = buildHandoverDraft(parsed.data.facts);
+  if (!result.success) return {...result,status:422};
+  const draft = result.draft;
+  if (draft.facts_digest !== parsed.data.facts_digest || draft.template_version !== parsed.data.template_version) {
+    return failure(409,'draft_mismatch','Dữ kiện hoặc mẫu đã đổi. Hãy kiểm tra và tạo lại bản nháp.');
+  }
+  // A4 typography/table layout adapted from prototype src/render.ts at c4d79c1; demo only.
+  const widths = [1450,2150,1550,850,950,2688];
+  const rows = draft.blocks.map(block => {
+    if (block.kind !== 'table') return block.kind === 'heading'
+      ? new Paragraph({text:block.text,heading:HeadingLevel.HEADING_1,keepNext:true,spacing:{before:180,after:100}})
+      : paragraph(block.text);
+    return new Table({layout:TableLayoutType.FIXED,width:{size:9638,type:WidthType.DXA},columnWidths:widths,
+      rows:[block.headers,...block.rows].map((cells,index)=>new TableRow({tableHeader:index===0,cantSplit:index===0,
+        children:cells.map((text,column)=>new TableCell({width:{size:widths[column],type:WidthType.DXA},
+          verticalAlign:VerticalAlign.CENTER,margins:{top:90,bottom:90,left:100,right:100},
+          shading:index===0?{fill:'EDEDEB'}:undefined,
+          borders:Object.fromEntries(['top','bottom','left','right'].map(edge=>[edge,{style:BorderStyle.SINGLE,size:4,color:'D9D9D9'}])),
+          children:[paragraph(text,22,index===0)],
+        })),
+      })),
+    });
+  });
+  const doc = new Document({creator:'VanBanAI',title:draft.title,description:draft.notice,
+    styles:{default:{document:{run:{font:'Times New Roman',size:24,color:'000000'},paragraph:{spacing:{line:276,after:100}}}},
+      paragraphStyles:[
+        {id:'Title',name:'Title',basedOn:'Normal',run:{font:'Times New Roman',size:30,bold:true,color:'000000'}},
+        {id:'Heading1',name:'Heading 1',basedOn:'Normal',run:{font:'Times New Roman',size:26,bold:true,color:'000000'},paragraph:{keepNext:true}},
+      ]},
+    sections:[{properties:{page:{size:{width:11906,height:16838},margin:{top:1134,bottom:1134,left:1134,right:1134}}},
+      headers:{default:new Header({children:[paragraph('BẢN NHÁP DEMO CHƯA DUYỆT',18)]})},
+      footers:{default:new Footer({children:[new Paragraph({alignment:AlignmentType.CENTER,children:[
+        new TextRun({text:`VanBanAI · ${draft.template_version} · ${draft.facts_digest.slice(0,12)} · Trang `,size:18,color:'000000'}),
+        new TextRun({children:[PageNumber.CURRENT],size:18}),
+      ]})]})},
+      children:[new Paragraph({text:draft.title,heading:HeadingLevel.TITLE,alignment:AlignmentType.CENTER,spacing:{after:200}}),
+        paragraph(draft.notice,20),...rows],
+    }],
+  });
+  return {success:true as const,buffer:await Packer.toBuffer(doc),facts_digest:draft.facts_digest,template_version:draft.template_version};
+}
