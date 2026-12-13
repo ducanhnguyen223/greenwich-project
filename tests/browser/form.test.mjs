@@ -7,12 +7,17 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import { createApp } from '../../src/app.ts';
+import { PdfConversionError } from '../../src/pdf-converter.ts';
 import { openBrowser, waitFor } from './chrome.mjs';
 
 const facts = JSON.parse(readFileSync(new URL('../../examples/handover.valid.json', import.meta.url)));
 let server, base, browser;
+let pdfFailure=false;
 before(async () => {
-  server = createApp().listen(0, '127.0.0.1');
+  server = createApp({convertPdf:async()=>{
+    if (pdfFailure) throw new PdfConversionError('pdf_unavailable');
+    return Buffer.from('%PDF-1.7\nBROWSER TRANSPORT FIXTURE ONLY\n%%EOF');
+  }}).listen(0, '127.0.0.1');
   await once(server, 'listening');
   base = 'http://127.0.0.1:' + server.address().port;
   browser = await openBrowser();
@@ -300,6 +305,58 @@ async function readyWord() {
   await generateDraft();
   assert.equal(await browser.evaluate('document.querySelector("#download-docx")?.disabled'), false);
 }
+
+test('PDF button downloads the confirmed snapshot and preserves Word fallback on renderer failure',async()=>{
+  await readyWord();
+  assert.equal(await browser.evaluate('document.querySelector("#download-pdf")?.disabled'),false);
+  await downloadDirectory(async directory=>{
+    await browser.evaluate('document.querySelector("#download-pdf").click()');
+    await waitFor(browser,'!document.querySelector("#download-pdf").disabled');
+    const file=join(directory,'VanBanAI-Handover-Demo.pdf');
+    for(let i=0;!existsSync(file)&&i<100;i++) await delay(50);
+    assert.equal(readFileSync(file).subarray(0,5).toString(),'%PDF-');
+    assert.match(await browser.evaluate('document.querySelector("#export-status").textContent'),/Đã gửi file PDF demo/);
+    await screenshot('pdf-desktop','#draft-panel');
+  });
+  pdfFailure=true;
+  try {
+    await browser.evaluate('document.querySelector("#download-pdf").click()');
+    await waitFor(browser,'!document.querySelector("#download-pdf").disabled');
+    assert.match(await browser.evaluate('document.querySelector("#export-status").textContent'),/tải Word/);
+    assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'),false);
+    await downloadDirectory(async directory=>{await downloadWord();await finishedWord(directory);});
+  } finally {pdfFailure=false;}
+  await set('place','Đã đổi');
+  assert.equal(await browser.evaluate('document.querySelector("#download-pdf").disabled'),true);
+});
+
+test('PDF response completing after edits cannot download or restore an old snapshot',async()=>{
+  await readyWord();
+  assert.equal(await browser.evaluate('document.querySelector("#download-pdf")?.disabled'),false);
+  await browser.evaluate(`(() => {
+    window.pdfClicks=0;window.pdfFinished=false;
+    const click=HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click=function(){if(this.download.endsWith('.pdf'))window.pdfClicks++;else click.call(this);};
+    const fetch=window.fetch;
+    window.fetch=async(...args)=>{
+      const response=await fetch(...args);
+      if(args[0]!=='/api/handovers/pdf')return response;
+      const blob=response.blob.bind(response);
+      response.blob=async()=>{const bytes=await blob();await new Promise(r=>window.releasePdf=r);setTimeout(()=>window.pdfFinished=true,0);return bytes;};
+      return response;
+    };
+  })()`);
+  await downloadDirectory(async directory=>{
+    await browser.evaluate('document.querySelector("#download-pdf").click()');
+    await waitFor(browser,'typeof window.releasePdf==="function"');
+    assert.equal(await browser.evaluate('document.querySelector("#download-docx").disabled'),true);
+    await set('items.0.quantity','2');
+    await browser.evaluate('window.releasePdf()');
+    await waitFor(browser,'window.pdfFinished');
+    assert.equal(await browser.evaluate('window.pdfClicks'),0);assert.deepEqual(readdirSync(directory),[]);
+    assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'),true);
+  });
+});
 async function downloadDirectory(run) {
   const directory = mkdtempSync(join(tmpdir(), 'vanban-word-download-'));
   try {
@@ -329,7 +386,9 @@ async function observeWord(holdBody=false) {
     HTMLAnchorElement.prototype.click=function(...args){if(this.download)window.wordClicks++;return Reflect.apply(click,this,args)};
     const nativeFetch=window.fetch;
     window.fetch=async(...args)=>{
-      const response=await nativeFetch(...args);
+      let response;
+      try {response=await nativeFetch(...args);}
+      catch(error) {if(args[0]==='/api/handovers/docx')window.wordFinished=true;throw error;}
       if(args[0]!=='/api/handovers/docx')return response;
       const blob=response.blob.bind(response);
       response.blob=async()=>{

@@ -11,6 +11,7 @@ const draftPanel = document.querySelector('#draft-panel');
 const draftContent = document.querySelector('#draft-content');
 const draftStatus = document.querySelector('#draft-status');
 const downloadButton = document.querySelector('#download-docx');
+const pdfButton = document.querySelector('#download-pdf');
 const exportStatus = document.querySelector('#export-status');
 const general = [
   ['document_number', 'Số biên bản'], ['handover_date', 'Ngày bàn giao', 'date'],
@@ -37,12 +38,15 @@ let confirmedFacts = null;
 let draftRequest = 0;
 let currentDraft = null;
 let exportRequest = 0;
+let exportAbort = null;
 
 function clearDraft() {
   draftRequest++;
   exportRequest++;
+  exportAbort?.abort(); exportAbort = null;
   currentDraft = null;
   downloadButton.disabled = true;
+  pdfButton.disabled = true;
   exportStatus.textContent = '';
   draftPanel.hidden = true;
   draftPanel.removeAttribute('data-status'); draftPanel.removeAttribute('data-facts-digest');
@@ -78,6 +82,7 @@ function showDraft(draft) {
   draftPanel.dataset.status = draft.status; draftPanel.dataset.factsDigest = draft.facts_digest;
   currentDraft = {facts_digest:draft.facts_digest,template_version:draft.template_version};
   downloadButton.disabled = false;
+  pdfButton.disabled = false;
   draftPanel.hidden = false; document.querySelector('#draft-title').focus();
   status('Đã tạo bản nháp demo từ dữ kiện đã xác nhận. Chưa duyệt nội dung.', 'success');
 }
@@ -103,39 +108,48 @@ draftButton.addEventListener('click', async () => {
   } finally { if (request === draftRequest) draftButton.disabled = !confirmedFacts; }
 });
 
-downloadButton.addEventListener('click', async () => {
-  if (!currentDraft || !confirmedFacts || reviewedRevision !== revision || downloadButton.disabled) return;
+async function downloadDocument(format) {
+  const button = format === 'pdf' ? pdfButton : downloadButton;
+  const label = format === 'pdf' ? 'PDF' : 'Word';
+  if (!currentDraft || !confirmedFacts || reviewedRevision !== revision || button.disabled) return;
   const request = ++exportRequest;
   const snapshot = {facts:confirmedFacts,...currentDraft};
-  downloadButton.disabled = true;
-  exportStatus.textContent = 'Đang tạo file Word demo…';
+  const controller = new AbortController(); exportAbort = controller;
+  downloadButton.disabled = pdfButton.disabled = true;
+  exportStatus.textContent = 'Đang tạo file ' + label + ' demo…';
   status(exportStatus.textContent);
   try {
-    const response = await fetch('/api/handovers/docx', {method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(snapshot),signal:AbortSignal.timeout(10000)});
+    const response = await fetch('/api/handovers/' + format, {method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(snapshot),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(format === 'pdf' ? 35000 : 10000)])});
     if (request !== exportRequest) return;
     if (response.status === 409) {
       clearReview();
-      status('Dữ kiện hoặc mẫu đã đổi. Hãy kiểm tra và tạo lại bản nháp trước khi tải Word.', 'error');
+      status('Dữ kiện hoặc mẫu đã đổi. Hãy kiểm tra và tạo lại bản nháp trước khi tải ' + label + '.', 'error');
       result.focus(); return;
     }
-    if (!response.ok) throw new Error('Word request failed');
+    if (!response.ok) throw new Error('Export request failed');
     const blob = await response.blob();
     if (request !== exportRequest) return;
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = url; link.download = 'VanBanAI-Handover-Demo.docx';
+    link.href = url; link.download = 'VanBanAI-Handover-Demo.' + format;
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    exportStatus.textContent = 'Đã gửi file Word demo tới trình duyệt để tải. Nội dung vẫn chưa được duyệt.';
+    exportStatus.textContent = 'Đã gửi file ' + label + ' demo tới trình duyệt để tải. Nội dung vẫn chưa được duyệt.';
     status(exportStatus.textContent, 'success');
   } catch {
     if (request === exportRequest) {
-      exportStatus.textContent = 'Không tải được Word. Bản nháp vẫn được giữ; hãy kiểm tra kết nối rồi thử lại.';
+      exportStatus.textContent = format === 'pdf'
+        ? 'Không tải được PDF. Bản nháp vẫn được giữ; kiểm tra LibreOffice/kết nối, thử lại hoặc tải Word.'
+        : 'Không tải được Word. Bản nháp vẫn được giữ; hãy kiểm tra kết nối rồi thử lại.';
       status(exportStatus.textContent, 'error');
     }
-  } finally { if (request === exportRequest) downloadButton.disabled = !currentDraft; }
-});
+  } finally {
+    if (request === exportRequest) {exportAbort = null; downloadButton.disabled = pdfButton.disabled = !currentDraft;}
+  }
+}
+downloadButton.addEventListener('click', () => downloadDocument('docx'));
+pdfButton.addEventListener('click', () => downloadDocument('pdf'));
 
 function clearReview() {
   reviewedFacts = confirmedFacts = null;

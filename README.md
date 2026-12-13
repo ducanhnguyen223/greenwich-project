@@ -98,7 +98,7 @@ This public repository includes a document-type catalog, TypeScript/Zod handover
 
 Equipment validation rejects duplicate asset IDs using NFC normalization, edge trimming, and case-insensitive comparison. Errors identify the `asset_id` field of every later occurrence. Output IDs retain their case and Unicode representation apart from existing edge trimming; accents and internal whitespace are not removed. Matching equipment descriptions with different IDs remain valid.
 
-The browser form validates/reviews/confirms facts, creates a readable template-based demo draft and downloads a matching editable DOCX through the API. There is no persistence, database, AI/RAG or PDF download yet. The sections above describe proposed scope, not completed features.
+The browser form validates/reviews/confirms facts, creates a readable template-based demo draft and downloads a matching editable DOCX or PDF through the API. PDF conversion requires local LibreOffice. There is no persistence, database or AI/RAG yet. The sections above describe proposed scope, not completed features.
 
 ### Kiểm tra local / Local checks
 
@@ -206,7 +206,19 @@ The renderer uses pinned `docx` 9.7.2, with A4/Times New Roman typography and a 
 
 Text fields share an [XML 1.0 character policy](https://www.w3.org/TR/xml/#charsets) before trimming, confirmation and digest generation: forbidden controls, U+FFFE/U+FFFF and lone surrogates produce field-level `invalid_text` errors. They are never silently removed/replaced only during export. Vietnamese, valid emoji/supplementary characters, tabs and line breaks remain allowed; existing edge trimming and length limits still apply.
 
-Focused checks: `node --test tests/handover-docx.test.mjs` and `node --test tests/app.test.mjs`. ZIP/XML/content tests do not prove page layout in Word; page-by-page render QA is a separate delivery gate. No PDF download, AI generation or persisted approval is added here.
+Focused checks: `node --test tests/handover-docx.test.mjs` and `node --test tests/app.test.mjs`. ZIP/XML/content tests do not prove page layout in Word; page-by-page render QA is a separate delivery gate. No AI generation or persisted approval is added here.
+
+### Tải PDF demo / Demo PDF export
+
+Sau khi tạo nháp, chọn **Tải PDF demo**. API `POST /api/handovers/pdf` nhận cùng `{ facts, facts_digest, template_version }` như Word: kiểm lại dữ kiện/snapshot, dựng DOCX phía server rồi mới chuyển PDF. Không nhận file upload hay đường dẫn từ trình duyệt. File tải có tên cố định `VanBanAI-Handover-Demo.pdf`, cùng nhãn DEMO/chưa duyệt và template/digest; không chứng nhận pháp lý.
+
+Cần LibreOffice trên macOS/Linux: mặc định dùng `/Applications/LibreOffice.app/Contents/MacOS/soffice` trên Mac, `soffice` trên PATH ở Linux. Nếu đã cài nơi khác, chỉ định đường dẫn binary khi khởi động, ví dụ `SOFFICE_PATH=/opt/libreoffice/program/soffice npm start`. Không cần thêm key/model hoặc daemon. Chỉ một lượt chuyển PDF trong mỗi process, không giữ hàng đợi; process khác không chia sẻ giới hạn này.
+
+The adapter reuses the prototype's headless conversion approach (`src/render.ts` at `c4d79c1`) with a fresh private temporary directory/profile per job, fixed filenames, no shell, a 30-second timeout, and cleanup after success/failure. Timeout or client disconnect kills that job's POSIX process group, not the user's desktop LibreOffice. Output is bounded to 10 MiB with PDF signature/EOF smoke checks; these are not a complete PDF validator or a sandbox. Only server-generated demo DOCX is accepted. Windows is not verified/supported by this slice.
+
+Malformed envelopes/facts/mismatched snapshots keep Word's 400/422/409 responses. Missing renderer (`pdf_unavailable`) or busy converter (`pdf_busy`) returns 503; timeout (`pdf_timeout`) returns 504; failed/invalid output returns 500 without native diagnostics/paths. The form keeps its draft and Word fallback after conversion failure. Edits/revalidation cancel active downloads and require fresh confirmation; late responses cannot download stale facts. Download delivery is not approval or proof the file was saved.
+
+Focused checks: `node --test tests/pdf-converter.test.mjs tests/pdf-api.test.mjs`. Deterministic CI uses subprocess/transport fixtures, not a real office renderer. Native LibreOffice conversion, font/text inspection and viewing every rendered page are separate local QA gates; browser transport fixtures alone do not prove PDF layout. No background service, persistence, deployment or signed approval is added.
 
 ## Tài liệu tham khảo / References
 

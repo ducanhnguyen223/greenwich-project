@@ -3,11 +3,12 @@ import { fileURLToPath } from 'node:url';
 import { validateHandoverInput } from './handover-input.ts';
 import { buildHandoverDraft } from './handover-draft.ts';
 import { buildHandoverDocx } from './handover-docx.ts';
+import { convertDocxToPdf, PdfConversionError } from './pdf-converter.ts';
 
 const fail = (res: Response, status: number, code: string, message: string) =>
   res.status(status).json({ success: false, errors: [{ code, path: [], message }] });
 
-export function createApp() {
+export function createApp({convertPdf=convertDocxToPdf} = {}) {
   if (process.env.NODE_ENV === 'production') throw new Error('API này chỉ dành cho demo local.');
   // Local Host/Origin boundary and body limit adapted from prototype server.ts at c4d79c1.
   const app = express();
@@ -46,6 +47,24 @@ export function createApp() {
     if (!result.success) return res.status(result.status).json({success:false,errors:result.errors});
     res.set({'X-Facts-Digest':result.facts_digest,'X-Template-Version':result.template_version});
     return res.attachment('VanBanAI-Handover-Demo.docx').send(result.buffer);
+  });
+  app.post('/api/handovers/pdf', jsonBody, async (req: Request, res: Response) => {
+    const controller=new AbortController();
+    const cancel=()=>controller.abort();
+    res.once('close',cancel);
+    try {
+      const result=await buildHandoverDocx(req.body);
+      if (!result.success) return res.status(result.status).json({success:false,errors:result.errors});
+      const pdf=await convertPdf(result.buffer,controller.signal);
+      if (controller.signal.aborted) return;
+      res.set({'X-Facts-Digest':result.facts_digest,'X-Template-Version':result.template_version});
+      return res.attachment('VanBanAI-Handover-Demo.pdf').send(pdf);
+    } catch(error) {
+      if (controller.signal.aborted) return;
+      if (!(error instanceof PdfConversionError)) throw error;
+      const status=error.code==='pdf_timeout'?504:['pdf_unavailable','pdf_busy'].includes(error.code)?503:500;
+      return fail(res,status,error.code,error.message);
+    } finally {res.removeListener('close',cancel);}
   });
   app.use(express.static(fileURLToPath(new URL('../web/', import.meta.url)), { dotfiles: 'deny' }));
   app.use((_req, res) => fail(res, 404, 'not_found', 'Không có endpoint này.'));
