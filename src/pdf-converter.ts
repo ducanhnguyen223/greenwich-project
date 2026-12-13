@@ -1,5 +1,6 @@
 import {spawn} from 'node:child_process';
-import {mkdtemp, mkdir, writeFile, readFile, stat, rm} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile, stat, rm} from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -39,19 +40,21 @@ export function createPdfConverter({binary=process.env.SOFFICE_PATH || (process.
         {stdio:'ignore',detached:process.platform!=='win32'});
         let stopped: 'pdf_timeout' | 'pdf_cancelled' | undefined;
         let startupError: NodeJS.ErrnoException | undefined;
-        const stop=(code: typeof stopped)=>{
-          stopped ||= code;
+        const terminate=()=>{
           // Kill this job's POSIX process group, not any running desktop office instance.
           try {
             if (process.platform!=='win32' && child.pid) process.kill(-child.pid,'SIGKILL');
             else child.kill('SIGKILL');
           } catch { /* Already exited; close still settles the job. */ }
         };
+        const stop=(code: typeof stopped)=>{stopped ||= code;terminate();};
         const abort=()=>stop('pdf_cancelled');
         const timer=setTimeout(()=>stop('pdf_timeout'),timeoutMs);
         signal?.addEventListener('abort',abort,{once:true});
         child.on('error',(error: NodeJS.ErrnoException)=>{startupError=error;});
         child.once('close',code=>{
+          // A launcher can exit before its descendants: reclaim the whole job on every path.
+          terminate();
           clearTimeout(timer); signal?.removeEventListener('abort',abort);
           if (stopped) reject(new PdfConversionError(stopped));
           else if (startupError) reject(new PdfConversionError(startupError.code==='ENOENT'?'pdf_unavailable':'pdf_failed'));
@@ -63,8 +66,15 @@ export function createPdfConverter({binary=process.env.SOFFICE_PATH || (process.
       const output=join(folder,'document.pdf');
       const size=(await stat(output)).size;
       if (size<500 || size>10*1024*1024) throw new PdfConversionError('pdf_invalid');
-      const pdf=await readFile(output);
-      if (pdf.subarray(0,5).toString()!=='%PDF-' || !pdf.subarray(-1024).includes(Buffer.from('%%EOF'))) {
+      const chunks: Buffer[]=[];
+      let bytes=0;
+      for await (const chunk of createReadStream(output)) {
+        bytes+=chunk.length;
+        if (bytes>10*1024*1024) throw new PdfConversionError('pdf_invalid');
+        chunks.push(chunk);
+      }
+      const pdf=Buffer.concat(chunks,bytes);
+      if (bytes<500 || pdf.subarray(0,5).toString()!=='%PDF-' || !pdf.subarray(-1024).includes(Buffer.from('%%EOF'))) {
         throw new PdfConversionError('pdf_invalid');
       }
       return pdf;
