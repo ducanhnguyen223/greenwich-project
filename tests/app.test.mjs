@@ -152,7 +152,7 @@ test('draft endpoint preserves validation, media, body-size and local-Origin bou
 
 test('downloads Word only for the matching validated demo draft', async () => {
   const input = facts(); const draft = buildHandoverDraft(input).draft;
-  const body = {facts:input,facts_digest:draft.facts_digest,template_version:draft.template_version};
+  const body = {facts:input,facts_digest:draft.facts_digest,template_version:draft.template_version,draft_digest:draft.draft_digest};
   const send = (data, headers={}) => fetch(base+'/api/handovers/docx', {method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
   const res = await send(body);
   assert.equal(res.status,200);
@@ -168,7 +168,7 @@ test('downloads Word only for the matching validated demo draft', async () => {
 test('rejects XML-unsafe facts consistently before confirmation, drafting and export', async () => {
   const input=facts(); input.purpose='Trước\u0000sau'; input.items[0].serial='X\uD800Y';
   for (const route of ['validate','drafts','docx']) {
-    const body=route==='docx'?{facts:input,facts_digest:'0'.repeat(64),template_version:'handover-demo-v1'}:input;
+    const body=route==='docx'?{facts:input,facts_digest:'0'.repeat(64),template_version:'handover-demo-v1',draft_digest:'0'.repeat(64)}:input;
     const response=await fetch(base+'/api/handovers/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     assert.equal(response.status,422);
     const json=await response.json();

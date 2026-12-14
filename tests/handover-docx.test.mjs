@@ -10,7 +10,7 @@ import { buildHandoverDocx } from '../src/handover-docx.ts';
 const facts = () => JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
 const request = (input=facts()) => {
   const draft = buildHandoverDraft(input).draft;
-  return {facts:input,facts_digest:draft.facts_digest,template_version:draft.template_version};
+  return {facts:input,facts_digest:draft.facts_digest,template_version:draft.template_version,draft_digest:draft.draft_digest};
 };
 function member(buffer, name) {
   const dir = mkdtempSync(join(tmpdir(), 'vanban-docx-test-'));

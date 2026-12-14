@@ -3,7 +3,8 @@ import { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, Width
   AlignmentType, HeadingLevel, Header, Footer, PageNumber, BorderStyle, TableLayoutType, VerticalAlign } from 'docx';
 import { buildHandoverDraft } from './handover-draft.ts';
 
-const exportRequest = z.strictObject({facts:z.unknown(),facts_digest:z.string().regex(/^[a-f0-9]{64}$/),template_version:z.string().min(1)});
+const exportRequest = z.strictObject({facts:z.unknown(),facts_digest:z.string().regex(/^[a-f0-9]{64}$/),
+  template_version:z.string().min(1),draft_digest:z.string().regex(/^[a-f0-9]{64}$/)});
 const failure = (status:number, code:string, message:string) =>
   ({success:false as const,status,errors:[{code,path:[],message}]});
 const paragraph = (text:string, size=24, bold=false) => new Paragraph({
@@ -17,7 +18,8 @@ export async function buildHandoverDocx(input:unknown) {
   const result = buildHandoverDraft(parsed.data.facts);
   if (!result.success) return {...result,status:422};
   const draft = result.draft;
-  if (draft.facts_digest !== parsed.data.facts_digest || draft.template_version !== parsed.data.template_version) {
+  if (draft.facts_digest !== parsed.data.facts_digest || draft.template_version !== parsed.data.template_version
+    || draft.draft_digest !== parsed.data.draft_digest) {
     return failure(409,'draft_mismatch','Dữ kiện hoặc mẫu đã đổi. Hãy kiểm tra và tạo lại bản nháp.');
   }
   // A4 typography/table layout adapted from prototype src/render.ts at c4d79c1; demo only.
@@ -53,5 +55,6 @@ export async function buildHandoverDocx(input:unknown) {
         paragraph(draft.notice,20),...rows],
     }],
   });
-  return {success:true as const,buffer:await Packer.toBuffer(doc),facts_digest:draft.facts_digest,template_version:draft.template_version};
+  return {success:true as const,buffer:await Packer.toBuffer(doc),facts_digest:draft.facts_digest,
+    template_version:draft.template_version,draft_digest:draft.draft_digest};
 }

@@ -8,7 +8,7 @@ import {PdfConversionError} from '../src/pdf-converter.ts';
 
 const facts=JSON.parse(readFileSync(new URL('../examples/handover.valid.json',import.meta.url)));
 const draft=buildHandoverDraft(facts).draft;
-const envelope={facts,facts_digest:draft.facts_digest,template_version:draft.template_version};
+const envelope={facts,facts_digest:draft.facts_digest,template_version:draft.template_version,draft_digest:draft.draft_digest};
 const fixture=Buffer.from('%PDF-1.7\nTEST ONLY\n%%EOF');
 async function serve(convertPdf,run) {
   const server=createApp({convertPdf}).listen(0,'127.0.0.1');
