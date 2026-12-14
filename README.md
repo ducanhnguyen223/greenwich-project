@@ -200,7 +200,7 @@ Focused checks: `node --test tests/handover-draft.test.mjs` and `node --test tes
 
 Sau khi xem bản nháp, chọn **Tải Word demo**. Nút chỉ dùng snapshot đang hiển thị; sửa dữ kiện, kiểm tra lại hoặc tạo nháp mới sẽ vô hiệu hóa bản tải cũ. Mất mạng có thể thử lại khi dữ kiện không đổi; nếu mẫu/snapshot đã đổi thì phải kiểm tra và tạo lại nháp. Trình duyệt nhận file không có nghĩa người dùng đã lưu hoặc duyệt nội dung.
 
-`POST /api/handovers/docx` nhận `{ facts, facts_digest, template_version }`, trong đó digest và phiên bản lấy từ bản nháp vừa tạo. Server kiểm tra lại facts, dựng lại bản nháp chuẩn rồi so khớp hai trường này; không nhận HTML, blocks tùy ý hoặc trạng thái "đã duyệt" từ client. Thành công trả file `VanBanAI-Handover-Demo.docx`; envelope sai trả 400, facts sai trả 422, snapshot/mẫu không khớp trả 409. Các giới hạn local Host/Origin, JSON 100 KB và không lưu dữ liệu vẫn áp dụng.
+`POST /api/handovers/docx` nhận `{ facts, facts_digest, template_version, draft_digest }`, trong đó các digest và phiên bản lấy từ bản nháp vừa tạo. Server kiểm tra lại facts, dựng lại bản nháp chuẩn rồi so khớp cả dữ kiện/mẫu/nội dung; không nhận HTML, blocks tùy ý hoặc trạng thái "đã duyệt" từ client. Thành công trả file `VanBanAI-Handover-Demo.docx`; envelope sai trả 400, facts sai trả 422, snapshot/mẫu/nội dung không khớp trả 409. Các giới hạn local Host/Origin, JSON 100 KB và không lưu dữ liệu vẫn áp dụng.
 
 The renderer uses pinned `docx` 9.7.2, with A4/Times New Roman typography and a repeating table header adapted from prototype `src/render.ts` at `c4d79c1`. It preserves supplied text, multiline Vietnamese and all equipment rows. Header/body label the document **DEMO, chưa duyệt**; the footer identifies the template and a short facts digest. It does not invent signatures, obligations or legal references. DOCX is editable, so this digest is not tamper protection, a consent signature, approval or legal certification; ZIP bytes need not be deterministic.
 
@@ -210,7 +210,7 @@ Focused checks: `node --test tests/handover-docx.test.mjs` and `node --test test
 
 ### Tải PDF demo / Demo PDF export
 
-Sau khi tạo nháp, chọn **Tải PDF demo**. API `POST /api/handovers/pdf` nhận cùng `{ facts, facts_digest, template_version }` như Word: kiểm lại dữ kiện/snapshot, dựng DOCX phía server rồi mới chuyển PDF. Không nhận file upload hay đường dẫn từ trình duyệt. File tải có tên cố định `VanBanAI-Handover-Demo.pdf`, cùng nhãn DEMO/chưa duyệt và template/digest; không chứng nhận pháp lý.
+Sau khi tạo nháp, chọn **Tải PDF demo**. API `POST /api/handovers/pdf` nhận cùng `{ facts, facts_digest, template_version, draft_digest }` như Word: kiểm lại dữ kiện/snapshot/nội dung, dựng DOCX phía server rồi mới chuyển PDF. Không nhận file upload hay đường dẫn từ trình duyệt. File tải có tên cố định `VanBanAI-Handover-Demo.pdf`, cùng nhãn DEMO/chưa duyệt và template/digest; không chứng nhận pháp lý.
 
 Cần LibreOffice trên macOS/Linux: mặc định dùng `/Applications/LibreOffice.app/Contents/MacOS/soffice` trên Mac, `soffice` trên PATH ở Linux. Nếu đã cài nơi khác, chỉ định đường dẫn binary khi khởi động, ví dụ `SOFFICE_PATH=/opt/libreoffice/program/soffice npm start`. Không cần thêm key/model hoặc daemon. Chỉ một lượt chuyển PDF trong mỗi process, không giữ hàng đợi; process khác không chia sẻ giới hạn này.
 
@@ -219,6 +219,14 @@ The adapter reuses the prototype's headless conversion approach (`src/render.ts`
 Malformed envelopes/facts/mismatched snapshots keep Word's 400/422/409 responses. Missing renderer (`pdf_unavailable`) or busy converter (`pdf_busy`) returns 503; timeout (`pdf_timeout`) returns 504; failed/invalid output returns 500 without native diagnostics/paths. The form keeps its draft and Word fallback after conversion failure. Edits/revalidation cancel active downloads and require fresh confirmation; late responses cannot download stale facts. Download delivery is not approval or proof the file was saved.
 
 Focused checks: `node --test tests/pdf-converter.test.mjs tests/pdf-api.test.mjs`. Deterministic CI uses subprocess/transport fixtures, not a real office renderer. Native LibreOffice conversion, font/text inspection and viewing every rendered page are separate local QA gates; browser transport fixtures alone do not prove PDF layout. No background service, persistence, deployment or signed approval is added.
+
+### Phiên bản nội dung nháp / Draft content revision
+
+API tạo nháp trả thêm `draft_digest`: SHA-256 trên loại văn bản, mode/generator, phiên bản mẫu, digest dữ kiện, tiêu đề, notice và toàn bộ đoạn/tiêu đề/bảng theo thứ tự cố định. Mã thay đổi khi câu chữ hoặc bảng thay đổi ngay cả khi facts/mẫu không đổi. Thứ tự key của object và trạng thái duyệt không thuộc nội dung. Web hiển thị 12 ký tự đầu bên cạnh nhãn **Chưa duyệt** nhưng gửi đủ mã trong cả hai yêu cầu tải.
+
+Both export endpoints require the full `draft_digest` and compare it with a freshly rebuilt canonical draft before rendering/conversion; successful responses include `X-Draft-Digest`. Missing/malformed digests return 400, mismatches return 409 and invalidate the browser preview. Old clients must reload/recreate the draft and include the new field; there is no legacy bypass. Historical QA scripts target their recorded commits and are not silently rewritten to the new API contract.
+
+This is the first small W10-A slice, **not completed approval workflow**. The digest is a content identity, not a secret, signature, reviewer identity, approval receipt or tamper-proof file checksum. It is not printed into the document; the existing footer still identifies facts/template. Files remain DEMO/unapproved. No review action, stored decision, database, AI call or renderer/layout change is introduced here. Focused checks: `node --test tests/draft-revision.test.mjs`.
 
 ## Tài liệu tham khảo / References
 

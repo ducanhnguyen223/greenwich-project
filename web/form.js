@@ -50,6 +50,7 @@ function clearDraft() {
   exportStatus.textContent = '';
   draftPanel.hidden = true;
   draftPanel.removeAttribute('data-status'); draftPanel.removeAttribute('data-facts-digest');
+  draftPanel.removeAttribute('data-draft-digest');
   draftContent.replaceChildren();
   draftStatus.textContent = '';
   draftButton.disabled = true;
@@ -57,7 +58,8 @@ function clearDraft() {
 function showDraft(draft) {
   document.querySelector('#draft-title').textContent = draft.title;
   document.querySelector('#draft-notice').textContent = draft.notice;
-  document.querySelector('#draft-meta').textContent = 'Chưa duyệt · Mẫu ' + draft.template_version + ' · Dữ kiện ' + draft.facts_digest.slice(0, 12);
+  document.querySelector('#draft-meta').textContent = 'Chưa duyệt · Mẫu ' + draft.template_version
+    + ' · Nội dung ' + draft.draft_digest.slice(0, 12) + ' · Dữ kiện ' + draft.facts_digest.slice(0, 12);
   for (const block of draft.blocks) {
     if (block.kind !== 'table') {
       const text = document.createElement(block.kind === 'heading' ? 'h4' : 'p');
@@ -80,7 +82,8 @@ function showDraft(draft) {
     table.append(caption, head, body); wrapper.append(table); draftContent.append(wrapper);
   }
   draftPanel.dataset.status = draft.status; draftPanel.dataset.factsDigest = draft.facts_digest;
-  currentDraft = {facts_digest:draft.facts_digest,template_version:draft.template_version};
+  draftPanel.dataset.draftDigest = draft.draft_digest;
+  currentDraft = {facts_digest:draft.facts_digest,template_version:draft.template_version,draft_digest:draft.draft_digest};
   downloadButton.disabled = false;
   pdfButton.disabled = false;
   draftPanel.hidden = false; document.querySelector('#draft-title').focus();

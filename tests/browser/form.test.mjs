@@ -306,6 +306,32 @@ async function readyWord() {
   assert.equal(await browser.evaluate('document.querySelector("#download-docx")?.disabled'), false);
 }
 
+test('shows content revision and invalidates Word/PDF when the requested revision is obsolete',async()=>{
+  for(const format of ['docx','pdf']) {
+    await readyWord();
+    const revision=await browser.evaluate('document.querySelector("#draft-panel").dataset.draftDigest');
+    assert.equal(typeof revision,'string');assert.match(revision,/^[a-f0-9]{64}$/);
+    assert((await browser.evaluate('document.querySelector("#draft-meta").textContent')).includes(revision.slice(0,12)));
+    assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.status'),'review_required');
+    if(format==='docx') await screenshot('draft-content-revision','#draft-panel');
+    await browser.evaluate('window.badRevisionDownloads=0;HTMLAnchorElement.prototype.click=function(){window.badRevisionDownloads++;}');
+    await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/'+format,requestStage:'Request'}]});
+    try {
+      const paused=browser.nextEvent('Fetch.requestPaused');
+      await browser.evaluate('document.querySelector("#download-'+format+'").click()');
+      const request=await paused;const body=JSON.parse(request.request.postData);
+      assert.equal(body.draft_digest,revision);
+      body.draft_digest='0'.repeat(64);
+      await browser.send('Fetch.continueRequest',{requestId:request.requestId,postData:Buffer.from(JSON.stringify(body)).toString('base64')});
+      await waitFor(browser,'document.querySelector("#review").hidden');
+      assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.draftDigest'),undefined);
+      assert.match(await browser.evaluate('document.querySelector("#result").textContent'),/tạo lại bản nháp/);
+      assert.equal(await browser.evaluate('window.badRevisionDownloads'),0);
+      assert.equal(await value('place'),facts.place);
+    } finally {await browser.send('Fetch.disable');}
+  }
+});
+
 test('PDF button downloads the confirmed snapshot and preserves Word fallback on renderer failure',async()=>{
   await readyWord();
   assert.equal(await browser.evaluate('document.querySelector("#download-pdf")?.disabled'),false);

@@ -6,6 +6,18 @@ import { validateHandoverInput } from './handover-input.ts';
 export type DraftBlock = { kind: 'heading' | 'paragraph'; text: string }
   | { kind: 'table'; headers: string[]; rows: string[][] };
 
+type DraftContent = {document_type:string; mode:string; generation_kind:string;
+  template_version:string; facts_digest:string; title:string; notice:string; blocks:DraftBlock[]};
+
+export function draftContentDigest(draft: DraftContent) {
+  // Fixed field order; review status and object-key order are not document content.
+  const content=['vanban-draft-v1',draft.document_type,draft.mode,draft.generation_kind,
+    draft.template_version,draft.facts_digest,draft.title,draft.notice,
+    draft.blocks.map(block=>block.kind==='table'
+      ? [block.kind,block.headers,block.rows] : [block.kind,block.text])];
+  return createHash('sha256').update(JSON.stringify(content)).digest('hex');
+}
+
 export function buildHandoverDraft(input: unknown) {
   const result = validateHandoverInput(input);
   if (!result.success) return result;
@@ -26,7 +38,7 @@ export function buildHandoverDraft(input: unknown) {
     { kind: 'heading', text: 'Trách nhiệm do người lập cung cấp' },
     { kind: 'paragraph', text: facts.responsibilities },
   ];
-  return { success: true as const, draft: {
+  const draft = {
     document_type: 'device_handover' as const,
     status: 'review_required' as const,
     mode: 'demo' as const,
@@ -36,5 +48,6 @@ export function buildHandoverDraft(input: unknown) {
     title: documentTypes.device_handover,
     notice: 'BẢN NHÁP DEMO — theo mẫu, chưa dùng AI. Chưa đối chiếu nguồn pháp lý; chỉ dùng dữ liệu giả để demo.',
     blocks,
-  } };
+  };
+  return {success:true as const,draft:{...draft,draft_digest:draftContentDigest(draft)}};
 }

@@ -45,7 +45,7 @@ export function createApp({convertPdf=convertDocxToPdf} = {}) {
   app.post('/api/handovers/docx', jsonBody, async (req: Request, res: Response) => {
     const result = await buildHandoverDocx(req.body);
     if (!result.success) return res.status(result.status).json({success:false,errors:result.errors});
-    res.set({'X-Facts-Digest':result.facts_digest,'X-Template-Version':result.template_version});
+    res.set({'X-Facts-Digest':result.facts_digest,'X-Template-Version':result.template_version,'X-Draft-Digest':result.draft_digest});
     return res.attachment('VanBanAI-Handover-Demo.docx').send(result.buffer);
   });
   app.post('/api/handovers/pdf', jsonBody, async (req: Request, res: Response) => {
@@ -57,7 +57,7 @@ export function createApp({convertPdf=convertDocxToPdf} = {}) {
       if (!result.success) return res.status(result.status).json({success:false,errors:result.errors});
       const pdf=await convertPdf(result.buffer,controller.signal);
       if (controller.signal.aborted) return;
-      res.set({'X-Facts-Digest':result.facts_digest,'X-Template-Version':result.template_version});
+      res.set({'X-Facts-Digest':result.facts_digest,'X-Template-Version':result.template_version,'X-Draft-Digest':result.draft_digest});
       return res.attachment('VanBanAI-Handover-Demo.pdf').send(pdf);
     } catch(error) {
       if (controller.signal.aborted) return;
