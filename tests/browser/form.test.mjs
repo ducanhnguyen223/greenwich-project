@@ -360,6 +360,17 @@ test('content acknowledgement resets on edits, revalidation, regeneration and re
 
 test('a delayed regenerated draft cannot resurrect old content acknowledgement',async()=>{
   await readyWord();await acknowledgeDraft();const old=await acknowledgedDigest();assert.match(old,/^[a-f0-9]{64}$/);
+  await browser.evaluate(`(() => {
+    window.oldDraftFinished=false;const nativeFetch=window.fetch;
+    window.fetch=async(...args)=>{
+      const response=await nativeFetch(...args);
+      if(args[0]==='/api/handovers/drafts'){
+        const json=response.json.bind(response);
+        response.json=async()=>{try{return await json();}finally{setTimeout(()=>window.oldDraftFinished=true,0);}};
+      }
+      return response;
+    };
+  })()`);
   await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/drafts',requestStage:'Response'}]});
   try {
     const paused=browser.nextEvent('Fetch.requestPaused');
@@ -369,7 +380,7 @@ test('a delayed regenerated draft cannot resurrect old content acknowledgement',
     assert.equal(await acknowledgedDigest(),undefined);
     await set('place','Phòng mới sau response');
   }finally{await browser.send('Fetch.disable');}
-  await waitFor(browser,'document.querySelector("#generate-draft").disabled');
+  await waitFor(browser,'window.oldDraftFinished');
   assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'),true);
   assert.equal(await acknowledgedDigest(),undefined);
   await submit();await browser.evaluate('document.querySelector("#confirm-facts").click()');await generateDraft();
