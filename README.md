@@ -226,7 +226,15 @@ API tạo nháp trả thêm `draft_digest`: SHA-256 trên loại văn bản, mod
 
 Both export endpoints require the full `draft_digest` and compare it with a freshly rebuilt canonical draft before rendering/conversion; successful responses include `X-Draft-Digest`. Missing/malformed digests return 400, mismatches return 409 and invalidate the browser preview. Old clients must reload/recreate the draft and include the new field; there is no legacy bypass. Historical QA scripts target their recorded commits and are not silently rewritten to the new API contract.
 
-This is the first small W10-A slice, **not completed approval workflow**. The digest is a content identity, not a secret, signature, reviewer identity, approval receipt or tamper-proof file checksum. It is not printed into the document; the existing footer still identifies facts/template. Files remain DEMO/unapproved. No review action, stored decision, database, AI call or renderer/layout change is introduced here. Focused checks: `node --test tests/draft-revision.test.mjs`.
+Content revision is only the first part of approval, **not completed approval workflow**. The digest is a content identity, not a secret, signature, reviewer identity, approval receipt or tamper-proof file checksum. It is not printed into the document; the existing footer still identifies facts/template. Files remain DEMO/unapproved. No server review decision, database, AI call or renderer/layout change is introduced here. Focused checks: `node --test tests/draft-revision.test.mjs`.
+
+### Rà soát trong tab / Local content acknowledgement
+
+Sau khi tạo nháp, nút **Tôi đã rà soát bản nháp này** ghi nhận thao tác tự xác nhận cho đúng `draft_digest` đang xem. Xác nhận dữ kiện không tự thực hiện bước này. Thông báo cạnh nút cho biết đây chỉ là tự khai trong tab hiện tại, không phải phê duyệt, chữ ký hoặc chứng nhận pháp lý.
+
+State changes from `required` to `self_acknowledged` only after that explicit action. The full reviewed digest is retained in browser memory/UI metadata, never sent as an approval flag. It resets after edits, row changes, revalidation, export mismatch409, regeneration (even identical content), or reload. Late generator responses cannot restore it. No localStorage/sessionStorage, server persistence, reviewer identity or audit receipt is created.
+
+Both demo downloads remain available before and after acknowledgement; this slice is **not an export-approval gate** and does not change the server's `review_required` status or the files' DEMO/unapproved labels. Enforcing reviewed export is a later step. The control supports keyboard activation and focuses its status message. Focused browser checks: `node --test --test-name-pattern='content acknowledgement|delayed regenerated|shows content revision' tests/browser/form.test.mjs`.
 
 ## Tài liệu tham khảo / References
 

@@ -306,6 +306,77 @@ async function readyWord() {
   assert.equal(await browser.evaluate('document.querySelector("#download-docx")?.disabled'), false);
 }
 
+const acknowledgeDraft=()=>browser.evaluate('document.querySelector("#acknowledge-draft").click()');
+const acknowledgedDigest=()=>browser.evaluate('document.querySelector("#draft-panel").dataset.reviewedDraftDigest');
+
+test('content acknowledgement requires a displayed draft, works by keyboard and never grants server approval',async()=>{
+  await load();
+  assert.equal(await browser.evaluate('document.querySelector("#acknowledge-draft")?.disabled'),true);
+  await fill();await submit();await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  assert.equal(await browser.evaluate('document.querySelector("#acknowledge-draft").disabled'),true);
+  assert.equal(await acknowledgedDigest(),undefined);
+  await generateDraft();
+  const digest=await browser.evaluate('document.querySelector("#draft-panel").dataset.draftDigest');
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.contentReviewState'),'required');
+  await browser.evaluate('document.querySelector("#acknowledge-draft").focus()');await enter();
+  assert.equal(await acknowledgedDigest(),digest);
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.contentReviewState'),'self_acknowledged');
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.status'),'review_required');
+  assert.equal(await browser.evaluate('document.activeElement.id'),'content-review-status');
+  assert.match(await browser.evaluate('document.querySelector("#content-review-note").textContent'),/không lưu.*server/i);
+  assert.match(await browser.evaluate('document.querySelector("#content-review-status").textContent'),/trong tab này/);
+  await screenshot('content-ack-desktop','#draft-panel');
+  await downloadDirectory(async directory=>{
+    await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/docx',requestStage:'Request'}]});
+    try {
+      const paused=browser.nextEvent('Fetch.requestPaused');
+      await browser.evaluate('document.querySelector("#download-docx").click()');
+      const request=await paused,body=JSON.parse(request.request.postData);
+      assert.deepEqual(Object.keys(body).sort(),['draft_digest','facts','facts_digest','template_version']);
+      assert.equal(body.draft_digest,digest);
+      await browser.send('Fetch.continueRequest',{requestId:request.requestId});
+      await waitFor(browser,'!document.querySelector("#download-docx").disabled');await finishedWord(directory);
+      assert.equal(await acknowledgedDigest(),digest);
+    }finally{await browser.send('Fetch.disable');}
+  });
+});
+
+test('content acknowledgement resets on edits, revalidation, regeneration and reload',async()=>{
+  for(const mutate of [()=>set('purpose','Nội dung mới'),()=>set('handover_intent','temporary_loan'),
+    ()=>browser.evaluate('document.querySelector("#add-item").click()'),
+    ()=>browser.evaluate('document.querySelector("#edit-facts").click()'),submit,generateDraft]) {
+    await readyWord();await acknowledgeDraft();assert.match(await acknowledgedDigest(),/^[a-f0-9]{64}$/);
+    await mutate();
+    assert.equal(await acknowledgedDigest(),undefined);
+    assert.equal(await browser.evaluate('document.querySelector("#content-review-status").textContent'),'');
+  }
+  await load(390);await fill();await submit();await browser.evaluate('document.querySelector("#confirm-facts").click()');
+  await generateDraft();await acknowledgeDraft();await screenshot('content-ack-mobile','#draft-panel');
+  assert.equal(await browser.evaluate('document.documentElement.scrollWidth <= innerWidth'),true);
+  await load(390);
+  assert.equal(await acknowledgedDigest(),undefined);
+  assert.equal(await browser.evaluate('document.querySelector("#acknowledge-draft").disabled'),true);
+});
+
+test('a delayed regenerated draft cannot resurrect old content acknowledgement',async()=>{
+  await readyWord();await acknowledgeDraft();const old=await acknowledgedDigest();assert.match(old,/^[a-f0-9]{64}$/);
+  await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/drafts',requestStage:'Response'}]});
+  try {
+    const paused=browser.nextEvent('Fetch.requestPaused');
+    await browser.evaluate('document.querySelector("#generate-draft").click()');await paused;
+    assert.equal(await acknowledgedDigest(),undefined);
+    await browser.evaluate('document.querySelector("#acknowledge-draft").dispatchEvent(new Event("click"))');
+    assert.equal(await acknowledgedDigest(),undefined);
+    await set('place','Phòng mới sau response');
+  }finally{await browser.send('Fetch.disable');}
+  await waitFor(browser,'document.querySelector("#generate-draft").disabled');
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'),true);
+  assert.equal(await acknowledgedDigest(),undefined);
+  await submit();await browser.evaluate('document.querySelector("#confirm-facts").click()');await generateDraft();
+  const current=await browser.evaluate('document.querySelector("#draft-panel").dataset.draftDigest');assert.notEqual(current,old);
+  assert.equal(await acknowledgedDigest(),undefined);await acknowledgeDraft();assert.equal(await acknowledgedDigest(),current);
+});
+
 test('shows content revision and invalidates Word/PDF when the requested revision is obsolete',async()=>{
   for(const format of ['docx','pdf']) {
     await readyWord();
@@ -313,6 +384,7 @@ test('shows content revision and invalidates Word/PDF when the requested revisio
     assert.equal(typeof revision,'string');assert.match(revision,/^[a-f0-9]{64}$/);
     assert((await browser.evaluate('document.querySelector("#draft-meta").textContent')).includes(revision.slice(0,12)));
     assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.status'),'review_required');
+    await acknowledgeDraft();assert.equal(await acknowledgedDigest(),revision);
     if(format==='docx') await screenshot('draft-content-revision','#draft-panel');
     await browser.evaluate('window.badRevisionDownloads=0;HTMLAnchorElement.prototype.click=function(){window.badRevisionDownloads++;}');
     await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/'+format,requestStage:'Request'}]});
@@ -325,6 +397,7 @@ test('shows content revision and invalidates Word/PDF when the requested revisio
       await browser.send('Fetch.continueRequest',{requestId:request.requestId,postData:Buffer.from(JSON.stringify(body)).toString('base64')});
       await waitFor(browser,'document.querySelector("#review").hidden');
       assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.draftDigest'),undefined);
+      assert.equal(await acknowledgedDigest(),undefined);
       assert.match(await browser.evaluate('document.querySelector("#result").textContent'),/tạo lại bản nháp/);
       assert.equal(await browser.evaluate('window.badRevisionDownloads'),0);
       assert.equal(await value('place'),facts.place);
