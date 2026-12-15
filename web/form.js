@@ -13,6 +13,8 @@ const draftStatus = document.querySelector('#draft-status');
 const downloadButton = document.querySelector('#download-docx');
 const pdfButton = document.querySelector('#download-pdf');
 const exportStatus = document.querySelector('#export-status');
+const acknowledgeButton = document.querySelector('#acknowledge-draft');
+const contentReviewStatus = document.querySelector('#content-review-status');
 const general = [
   ['document_number', 'Số biên bản'], ['handover_date', 'Ngày bàn giao', 'date'],
   ['place', 'Địa điểm', 'text', true], ['handover_intent', 'Mục đích bàn giao', 'select', true],
@@ -37,6 +39,7 @@ let reviewedFacts = null;
 let confirmedFacts = null;
 let draftRequest = 0;
 let currentDraft = null;
+let reviewedDraftDigest = null;
 let exportRequest = 0;
 let exportAbort = null;
 
@@ -45,6 +48,11 @@ function clearDraft() {
   exportRequest++;
   exportAbort?.abort(); exportAbort = null;
   currentDraft = null;
+  reviewedDraftDigest = null;
+  acknowledgeButton.disabled = true;
+  contentReviewStatus.textContent = '';
+  draftPanel.removeAttribute('data-content-review-state');
+  draftPanel.removeAttribute('data-reviewed-draft-digest');
   downloadButton.disabled = true;
   pdfButton.disabled = true;
   exportStatus.textContent = '';
@@ -84,11 +92,24 @@ function showDraft(draft) {
   draftPanel.dataset.status = draft.status; draftPanel.dataset.factsDigest = draft.facts_digest;
   draftPanel.dataset.draftDigest = draft.draft_digest;
   currentDraft = {facts_digest:draft.facts_digest,template_version:draft.template_version,draft_digest:draft.draft_digest};
+  draftPanel.dataset.contentReviewState = 'required';
+  acknowledgeButton.disabled = false;
   downloadButton.disabled = false;
   pdfButton.disabled = false;
   draftPanel.hidden = false; document.querySelector('#draft-title').focus();
   status('Đã tạo bản nháp demo từ dữ kiện đã xác nhận. Chưa duyệt nội dung.', 'success');
 }
+acknowledgeButton.addEventListener('click', () => {
+  if (!currentDraft || !confirmedFacts || reviewedRevision !== revision || draftPanel.hidden
+    || acknowledgeButton.disabled || reviewedDraftDigest === currentDraft.draft_digest) return;
+  reviewedDraftDigest = currentDraft.draft_digest;
+  draftPanel.dataset.contentReviewState = 'self_acknowledged';
+  draftPanel.dataset.reviewedDraftDigest = reviewedDraftDigest;
+  acknowledgeButton.disabled = true;
+  contentReviewStatus.textContent = 'Đã ghi nhận bạn tự xác nhận rà soát nội dung '
+    + reviewedDraftDigest.slice(0, 12) + ' trong tab này. Không phải phê duyệt hoặc chứng nhận pháp lý.';
+  contentReviewStatus.focus();
+});
 draftButton.addEventListener('click', async () => {
   if (!confirmedFacts || reviewedRevision !== revision || review.dataset.state !== 'confirmed' || draftButton.disabled) return;
   const snapshot = confirmedFacts;

@@ -42,6 +42,9 @@
         <p id="draft-notice"></p>
         <div class="draft-paper"><h3 id="draft-title" tabindex="-1"></h3><div id="draft-content"></div></div>
         <p id="draft-meta" class="hint"></p>
+        <p id="content-review-note" class="hint">Chỉ ghi nhận tự khai trong tab này, không lưu trên server; không phải phê duyệt, chữ ký hoặc chứng nhận pháp lý. Tạo lại nháp hoặc sửa dữ kiện sẽ hủy dấu rà soát.</p>
+        <button type="button" id="acknowledge-draft" aria-describedby="content-review-note" disabled>Tôi đã rà soát bản nháp này</button>
+        <p id="content-review-status" role="status" aria-live="polite" tabindex="-1"></p>
         <button type="button" id="download-docx" aria-describedby="draft-notice" disabled>Tải Word demo</button>
         <button type="button" id="download-pdf" aria-describedby="draft-notice" disabled>Tải PDF demo</button>
         <p id="export-status" role="status" aria-live="polite"></p>
