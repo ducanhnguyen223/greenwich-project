@@ -39,7 +39,9 @@ let reviewedFacts = null;
 let confirmedFacts = null;
 let draftRequest = 0;
 let currentDraft = null;
-let reviewedDraftDigest = null;
+let reviewReceipt = null;
+let reviewRequest = 0;
+let reviewAbort = null;
 let exportRequest = 0;
 let exportAbort = null;
 
@@ -48,7 +50,9 @@ function clearDraft() {
   exportRequest++;
   exportAbort?.abort(); exportAbort = null;
   currentDraft = null;
-  reviewedDraftDigest = null;
+  reviewRequest++;
+  reviewAbort?.abort(); reviewAbort = null;
+  reviewReceipt = null;
   acknowledgeButton.disabled = true;
   contentReviewStatus.textContent = '';
   draftPanel.removeAttribute('data-content-review-state');
@@ -99,16 +103,45 @@ function showDraft(draft) {
   draftPanel.hidden = false; document.querySelector('#draft-title').focus();
   status('Đã tạo bản nháp demo từ dữ kiện đã xác nhận. Chưa duyệt nội dung.', 'success');
 }
-acknowledgeButton.addEventListener('click', () => {
+acknowledgeButton.addEventListener('click', async () => {
   if (!currentDraft || !confirmedFacts || reviewedRevision !== revision || draftPanel.hidden
-    || acknowledgeButton.disabled || reviewedDraftDigest === currentDraft.draft_digest) return;
-  reviewedDraftDigest = currentDraft.draft_digest;
-  draftPanel.dataset.contentReviewState = 'self_acknowledged';
-  draftPanel.dataset.reviewedDraftDigest = reviewedDraftDigest;
+    || acknowledgeButton.disabled || reviewReceipt?.draft_digest === currentDraft.draft_digest) return;
+  const snapshot = {facts:confirmedFacts,...currentDraft}, request = ++reviewRequest;
+  const controller = new AbortController(); reviewAbort = controller;
   acknowledgeButton.disabled = true;
-  contentReviewStatus.textContent = 'Đã ghi nhận bạn tự xác nhận rà soát nội dung '
-    + reviewedDraftDigest.slice(0, 12) + ' trong tab này. Không phải phê duyệt hoặc chứng nhận pháp lý.';
-  contentReviewStatus.focus();
+  draftPanel.dataset.contentReviewState = 'pending';
+  contentReviewStatus.textContent = 'Đang gửi yêu cầu ghi nhận rà soát tới server…';
+  try {
+    const response = await fetch('/api/handovers/reviews', {method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(snapshot),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])});
+    if (request !== reviewRequest || currentDraft?.draft_digest !== snapshot.draft_digest) return;
+    if (response.status === 409) {
+      clearReview(); status('Nội dung đã đổi. Hãy kiểm tra và tạo lại bản nháp trước khi rà soát.', 'error');
+      result.focus(); return;
+    }
+    const body = await response.json();
+    if (request !== reviewRequest || currentDraft?.draft_digest !== snapshot.draft_digest) return;
+    const receipt = body.review;
+    if (!response.ok || body.success !== true || receipt?.state !== 'self_acknowledged'
+      || receipt.draft_digest !== snapshot.draft_digest || typeof receipt.id !== 'string'
+      || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(receipt.id)
+      || !Number.isSafeInteger(receipt.expires_at) || receipt.expires_at <= Date.now()
+      || !Number.isFinite(new Date(receipt.expires_at).getTime())) {
+      throw new Error('Review request failed');
+    }
+    reviewReceipt = receipt;
+    draftPanel.dataset.contentReviewState = 'self_acknowledged';
+    draftPanel.dataset.reviewedDraftDigest = receipt.draft_digest;
+    contentReviewStatus.textContent = 'Server đã ghi nhận tạm lời tự khai rà soát nội dung '
+      + receipt.draft_digest.slice(0, 12) + '; hết hạn lúc ' + new Date(receipt.expires_at).toLocaleTimeString('vi-VN')
+      + '. Không phải phê duyệt hoặc chứng nhận pháp lý.';
+    contentReviewStatus.focus();
+  } catch {
+    if (request === reviewRequest) {
+      draftPanel.dataset.contentReviewState = 'required';
+      contentReviewStatus.textContent = 'Không ghi nhận được rà soát trên server. Bản nháp vẫn được giữ; hãy thử lại.';
+    }
+  } finally { if (request === reviewRequest) {reviewAbort = null; acknowledgeButton.disabled = !!reviewReceipt;} }
 });
 draftButton.addEventListener('click', async () => {
   if (!confirmedFacts || reviewedRevision !== revision || review.dataset.state !== 'confirmed' || draftButton.disabled) return;

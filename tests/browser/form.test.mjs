@@ -306,8 +306,100 @@ async function readyWord() {
   assert.equal(await browser.evaluate('document.querySelector("#download-docx")?.disabled'), false);
 }
 
-const acknowledgeDraft=()=>browser.evaluate('document.querySelector("#acknowledge-draft").click()');
+async function acknowledgeDraft(){
+  await browser.evaluate('document.querySelector("#acknowledge-draft").click()');
+  await waitFor(browser,'!document.querySelector("#acknowledge-draft").disabled || document.querySelector("#draft-panel").dataset.contentReviewState==="self_acknowledged"');
+}
 const acknowledgedDigest=()=>browser.evaluate('document.querySelector("#draft-panel").dataset.reviewedDraftDigest');
+
+test('acknowledgement waits for the real API, keeps the draft on network failure and can retry',async()=>{
+  await readyWord();await browser.send('Network.enable');
+  await browser.send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+  try{
+    await acknowledgeDraft();
+    assert.equal(await acknowledgedDigest(),undefined);
+    assert.match(await browser.evaluate('document.querySelector("#content-review-status").textContent'),/thử lại/);
+    assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'),false);
+  }finally{await browser.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});}
+  await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/reviews',requestStage:'Request'}]});
+  try{
+    const paused=browser.nextEvent('Fetch.requestPaused');await browser.evaluate('document.querySelector("#acknowledge-draft").click()');
+    const request=await paused;assert.equal(await acknowledgedDigest(),undefined);
+    assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.contentReviewState'),'pending');
+    const body=JSON.parse(request.request.postData);assert.equal(body.draft_digest,await browser.evaluate('document.querySelector("#draft-panel").dataset.draftDigest'));
+    assert.deepEqual(Object.keys(body).sort(),['draft_digest','facts','facts_digest','template_version']);
+    await browser.send('Fetch.continueRequest',{requestId:request.requestId});
+    await waitFor(browser,'document.querySelector("#draft-panel").dataset.contentReviewState==="self_acknowledged"');
+    assert.match(await acknowledgedDigest(),/^[a-f0-9]{64}$/);
+  }finally{await browser.send('Fetch.disable');}
+});
+
+test('review JSON finishing after edits cannot acknowledge the old or a regenerated draft',async()=>{
+  await readyWord();
+  await browser.evaluate(`(() => {
+    window.oldReviewFinished=false;const fetch=window.fetch;
+    window.fetch=async(...args)=>{
+      const response=await fetch(...args);
+      if(args[0]==='/api/handovers/reviews'){
+        const json=response.json.bind(response);
+        response.json=async()=>{const body=await json();await new Promise(r=>window.releaseReview=r);setTimeout(()=>window.oldReviewFinished=true,0);return body;};
+      }
+      return response;
+    };
+  })()`);
+  await browser.evaluate('document.querySelector("#acknowledge-draft").click()');
+  await waitFor(browser,'typeof window.releaseReview==="function"');
+  assert.equal(await acknowledgedDigest(),undefined);
+  await set('place','Đã sửa khi chờ receipt');
+  await browser.evaluate('window.releaseReview()');await waitFor(browser,'window.oldReviewFinished');
+  assert.equal(await acknowledgedDigest(),undefined);assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'),true);
+  await submit();await browser.evaluate('document.querySelector("#confirm-facts").click()');await generateDraft();
+  assert.equal(await acknowledgedDigest(),undefined);
+  assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.contentReviewState'),'required');
+});
+
+test('server review mismatch forces revalidation without losing entered facts',async()=>{
+  await readyWord();await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/reviews',requestStage:'Request'}]});
+  try{
+    const paused=browser.nextEvent('Fetch.requestPaused');await browser.evaluate('document.querySelector("#acknowledge-draft").click()');
+    const request=await paused,body=JSON.parse(request.request.postData);body.draft_digest='0'.repeat(64);
+    await browser.send('Fetch.continueRequest',{requestId:request.requestId,postData:Buffer.from(JSON.stringify(body)).toString('base64')});
+    await waitFor(browser,'document.querySelector("#review").hidden');
+    assert.equal(await acknowledgedDigest(),undefined);assert.equal(await value('place'),facts.place);
+    assert.match(await browser.evaluate('document.querySelector("#result").textContent'),/tạo lại bản nháp/);
+  }finally{await browser.send('Fetch.disable');}
+});
+
+for(const fault of ['truncated conflict','invalid UUID','unrepresentable expiry']){
+  test('rejects review response fault: '+fault,async()=>{
+    await readyWord();
+    await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/reviews',requestStage:'Response'}]});
+    try{
+      const paused=browser.nextEvent('Fetch.requestPaused');
+      await browser.evaluate('document.querySelector("#acknowledge-draft").click()');
+      const response=await paused;
+      const raw=await browser.send('Fetch.getResponseBody',{requestId:response.requestId});
+      const body=JSON.parse(raw.base64Encoded?Buffer.from(raw.body,'base64').toString():raw.body);
+      assert.equal(response.responseStatusCode,201);
+      if(fault==='invalid UUID')body.review.id='-'.repeat(36);
+      if(fault==='unrepresentable expiry')body.review.expires_at=Number.MAX_SAFE_INTEGER;
+      await browser.send('Fetch.fulfillRequest',{requestId:response.requestId,
+        responseCode:fault==='truncated conflict'?409:201,
+        responseHeaders:[{name:'Content-Type',value:'application/json'}],
+        body:Buffer.from(fault==='truncated conflict'?'{':JSON.stringify(body)).toString('base64')});
+      await waitFor(browser,'!document.querySelector("#acknowledge-draft").disabled || document.querySelector("#draft-panel").hidden || document.querySelector("#draft-panel").dataset.contentReviewState==="self_acknowledged"');
+      assert.equal(await acknowledgedDigest(),undefined);
+      assert.equal(await value('place'),facts.place);
+      if(fault==='truncated conflict'){
+        assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'),true);
+        assert.match(await browser.evaluate('document.querySelector("#result").textContent'),/tạo lại bản nháp/);
+      }else{
+        assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'),false);
+        assert.match(await browser.evaluate('document.querySelector("#content-review-status").textContent'),/thử lại/);
+      }
+    }finally{await browser.send('Fetch.disable');}
+  });
+}
 
 test('content acknowledgement requires a displayed draft, works by keyboard and never grants server approval',async()=>{
   await load();
@@ -319,12 +411,13 @@ test('content acknowledgement requires a displayed draft, works by keyboard and 
   const digest=await browser.evaluate('document.querySelector("#draft-panel").dataset.draftDigest');
   assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.contentReviewState'),'required');
   await browser.evaluate('document.querySelector("#acknowledge-draft").focus()');await enter();
+  await waitFor(browser,'document.querySelector("#draft-panel").dataset.contentReviewState==="self_acknowledged"');
   assert.equal(await acknowledgedDigest(),digest);
   assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.contentReviewState'),'self_acknowledged');
   assert.equal(await browser.evaluate('document.querySelector("#draft-panel").dataset.status'),'review_required');
   assert.equal(await browser.evaluate('document.activeElement.id'),'content-review-status');
-  assert.match(await browser.evaluate('document.querySelector("#content-review-note").textContent'),/không lưu.*server/i);
-  assert.match(await browser.evaluate('document.querySelector("#content-review-status").textContent'),/trong tab này/);
+  assert.match(await browser.evaluate('document.querySelector("#content-review-note").textContent'),/bộ nhớ.*server/i);
+  assert.match(await browser.evaluate('document.querySelector("#content-review-status").textContent'),/server.*hết hạn/i);
   await screenshot('content-ack-desktop','#draft-panel');
   await downloadDirectory(async directory=>{
     await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/docx',requestStage:'Request'}]});
