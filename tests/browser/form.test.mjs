@@ -12,9 +12,11 @@ import { openBrowser, waitFor } from './chrome.mjs';
 
 const facts = JSON.parse(readFileSync(new URL('../../examples/handover.valid.json', import.meta.url)));
 let server, base, browser;
+import {createHandoverReviewStore} from '../../src/handover-review.ts';
+let clockOffset=0;
 let pdfFailure=false;
 before(async () => {
-  server = createApp({convertPdf:async()=>{
+  server = createApp({reviewStore:createHandoverReviewStore({now:()=>Date.now()+clockOffset}),convertPdf:async()=>{
     if (pdfFailure) throw new PdfConversionError('pdf_unavailable');
     return Buffer.from('%PDF-1.7\nBROWSER TRANSPORT FIXTURE ONLY\n%%EOF');
   }}).listen(0, '127.0.0.1');
@@ -299,10 +301,14 @@ async function generateDraft() {
   await waitFor(browser, '!document.querySelector("#generate-draft").disabled');
 }
 
-async function readyWord() {
+async function readyDraft() {
   await load(); await fill(); await submit();
   await browser.evaluate('document.querySelector("#confirm-facts").click()');
   await generateDraft();
+  assert.equal(await browser.evaluate('document.querySelector("#download-docx").disabled && document.querySelector("#download-pdf").disabled'),true);
+}
+async function readyWord(){
+  await readyDraft();await acknowledgeDraft();
   assert.equal(await browser.evaluate('document.querySelector("#download-docx")?.disabled'), false);
 }
 
@@ -312,8 +318,23 @@ async function acknowledgeDraft(){
 }
 const acknowledgedDigest=()=>browser.evaluate('document.querySelector("#draft-panel").dataset.reviewedDraftDigest');
 
+test('expired review locks both downloads but keeps the draft for another review',async()=>{
+  await readyWord();
+  clockOffset=901000;
+  try{
+    await browser.evaluate('document.querySelector("#download-pdf").click()');
+    await waitFor(browser,'!document.querySelector("#acknowledge-draft").disabled');
+    assert.equal(await acknowledgedDigest(),undefined);
+    assert.equal(await browser.evaluate('document.querySelector("#draft-panel").hidden'),false);
+    assert.equal(await browser.evaluate('document.querySelector("#download-docx").disabled && document.querySelector("#download-pdf").disabled'),true);
+    await acknowledgeDraft();
+    assert.match(await acknowledgedDigest(),/^[a-f0-9]{64}$/);
+    assert.equal(await browser.evaluate('document.querySelector("#download-pdf").disabled'),false);
+  }finally{clockOffset=0;}
+});
+
 test('acknowledgement waits for the real API, keeps the draft on network failure and can retry',async()=>{
-  await readyWord();await browser.send('Network.enable');
+  await readyDraft();await browser.send('Network.enable');
   await browser.send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1});
   try{
     await acknowledgeDraft();
@@ -335,7 +356,7 @@ test('acknowledgement waits for the real API, keeps the draft on network failure
 });
 
 test('review JSON finishing after edits cannot acknowledge the old or a regenerated draft',async()=>{
-  await readyWord();
+  await readyDraft();
   await browser.evaluate(`(() => {
     window.oldReviewFinished=false;const fetch=window.fetch;
     window.fetch=async(...args)=>{
@@ -359,7 +380,7 @@ test('review JSON finishing after edits cannot acknowledge the old or a regenera
 });
 
 test('server review mismatch forces revalidation without losing entered facts',async()=>{
-  await readyWord();await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/reviews',requestStage:'Request'}]});
+  await readyDraft();await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/reviews',requestStage:'Request'}]});
   try{
     const paused=browser.nextEvent('Fetch.requestPaused');await browser.evaluate('document.querySelector("#acknowledge-draft").click()');
     const request=await paused,body=JSON.parse(request.request.postData);body.draft_digest='0'.repeat(64);
@@ -372,7 +393,7 @@ test('server review mismatch forces revalidation without losing entered facts',a
 
 for(const fault of ['truncated conflict','invalid UUID','unrepresentable expiry']){
   test('rejects review response fault: '+fault,async()=>{
-    await readyWord();
+    await readyDraft();
     await browser.send('Fetch.enable',{patterns:[{urlPattern:'*/api/handovers/reviews',requestStage:'Response'}]});
     try{
       const paused=browser.nextEvent('Fetch.requestPaused');
@@ -438,7 +459,7 @@ test('content acknowledgement resets on edits, revalidation, regeneration and re
   for(const mutate of [()=>set('purpose','Nội dung mới'),()=>set('handover_intent','temporary_loan'),
     ()=>browser.evaluate('document.querySelector("#add-item").click()'),
     ()=>browser.evaluate('document.querySelector("#edit-facts").click()'),submit,generateDraft]) {
-    await readyWord();await acknowledgeDraft();assert.match(await acknowledgedDigest(),/^[a-f0-9]{64}$/);
+    await readyDraft();await acknowledgeDraft();assert.match(await acknowledgedDigest(),/^[a-f0-9]{64}$/);
     await mutate();
     assert.equal(await acknowledgedDigest(),undefined);
     assert.equal(await browser.evaluate('document.querySelector("#content-review-status").textContent'),'');
@@ -452,7 +473,7 @@ test('content acknowledgement resets on edits, revalidation, regeneration and re
 });
 
 test('a delayed regenerated draft cannot resurrect old content acknowledgement',async()=>{
-  await readyWord();await acknowledgeDraft();const old=await acknowledgedDigest();assert.match(old,/^[a-f0-9]{64}$/);
+  await readyDraft();await acknowledgeDraft();const old=await acknowledgedDigest();assert.match(old,/^[a-f0-9]{64}$/);
   await browser.evaluate(`(() => {
     window.oldDraftFinished=false;const nativeFetch=window.fetch;
     window.fetch=async(...args)=>{
@@ -483,7 +504,7 @@ test('a delayed regenerated draft cannot resurrect old content acknowledgement',
 
 test('shows content revision and invalidates Word/PDF when the requested revision is obsolete',async()=>{
   for(const format of ['docx','pdf']) {
-    await readyWord();
+    await readyDraft();
     const revision=await browser.evaluate('document.querySelector("#draft-panel").dataset.draftDigest');
     assert.equal(typeof revision,'string');assert.match(revision,/^[a-f0-9]{64}$/);
     assert((await browser.evaluate('document.querySelector("#draft-meta").textContent')).includes(revision.slice(0,12)));
@@ -613,7 +634,7 @@ test('downloads Word from the displayed draft and invalidates it after edits', a
   await readyWord();
   const unicode = 'Tiếng Việt 😀 <A> & "B"\nDòng hai 𠀀';
   await set('purpose',unicode); await set('items.0.name','Thiết bị giả 😀 <&>');
-  await submit(); await browser.evaluate('document.querySelector("#confirm-facts").click()'); await generateDraft();
+  await submit(); await browser.evaluate('document.querySelector("#confirm-facts").click()'); await generateDraft();await acknowledgeDraft();
   await downloadDirectory(async directory => {
     await downloadWord();
     const file = await finishedWord(directory);

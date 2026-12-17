@@ -1,3 +1,4 @@
+import {reviewHeader} from './review-header.mjs';
 import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { once } from 'node:events';
@@ -153,7 +154,8 @@ test('draft endpoint preserves validation, media, body-size and local-Origin bou
 test('downloads Word only for the matching validated demo draft', async () => {
   const input = facts(); const draft = buildHandoverDraft(input).draft;
   const body = {facts:input,facts_digest:draft.facts_digest,template_version:draft.template_version,draft_digest:draft.draft_digest};
-  const send = (data, headers={}) => fetch(base+'/api/handovers/docx', {method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
+  const review=await reviewHeader(base,body);
+  const send = (data, headers={}) => fetch(base+'/api/handovers/docx', {method:'POST',headers:{'Content-Type':'application/json',...review,...headers},body:JSON.stringify(data)});
   const res = await send(body);
   assert.equal(res.status,200);
   assert.equal(res.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
@@ -169,7 +171,7 @@ test('rejects XML-unsafe facts consistently before confirmation, drafting and ex
   const input=facts(); input.purpose='Trước\u0000sau'; input.items[0].serial='X\uD800Y';
   for (const route of ['validate','drafts','docx']) {
     const body=route==='docx'?{facts:input,facts_digest:'0'.repeat(64),template_version:'handover-demo-v1',draft_digest:'0'.repeat(64)}:input;
-    const response=await fetch(base+'/api/handovers/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const response=await fetch(base+'/api/handovers/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-Review-Id':'00000000-0000-4000-8000-000000000000'},body:JSON.stringify(body)});
     assert.equal(response.status,422);
     const json=await response.json();
     assert.deepEqual(json.errors.map(e=>({code:e.code,path:e.path})),[

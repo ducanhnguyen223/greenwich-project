@@ -1,3 +1,4 @@
+import {reviewHeader} from './review-header.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {once} from 'node:events';
@@ -47,8 +48,9 @@ test('both exports require the exact content revision before generating any file
   const input=facts();const draft=drafts.buildHandoverDraft(input).draft;
   const body={facts:input,facts_digest:draft.facts_digest,template_version:draft.template_version,draft_digest:draft.draft_digest||'f'.repeat(64)};
   try {
+    const review=await reviewHeader(base,body);
     for(const format of ['docx','pdf']) {
-      const send=data=>fetch(base+'/api/handovers/'+format,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+      const send=data=>fetch(base+'/api/handovers/'+format,{method:'POST',headers:{...review,'Content-Type':'application/json'},body:JSON.stringify(data)});
       const res=await send(body);assert.equal(res.status,200);
       assert.equal(res.headers.get('x-draft-digest'),draft.draft_digest);
       assert.equal(Buffer.from(await res.arrayBuffer()).subarray(0,2).toString(),format==='docx'?'PK':'%P');

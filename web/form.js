@@ -98,8 +98,7 @@ function showDraft(draft) {
   currentDraft = {facts_digest:draft.facts_digest,template_version:draft.template_version,draft_digest:draft.draft_digest};
   draftPanel.dataset.contentReviewState = 'required';
   acknowledgeButton.disabled = false;
-  downloadButton.disabled = false;
-  pdfButton.disabled = false;
+  downloadButton.disabled = pdfButton.disabled = true;
   draftPanel.hidden = false; document.querySelector('#draft-title').focus();
   status('Đã tạo bản nháp demo từ dữ kiện đã xác nhận. Chưa duyệt nội dung.', 'success');
 }
@@ -130,11 +129,14 @@ acknowledgeButton.addEventListener('click', async () => {
       throw new Error('Review request failed');
     }
     reviewReceipt = receipt;
+    exportStatus.textContent = '';
+    downloadButton.disabled = pdfButton.disabled = false;
     draftPanel.dataset.contentReviewState = 'self_acknowledged';
     draftPanel.dataset.reviewedDraftDigest = receipt.draft_digest;
     contentReviewStatus.textContent = 'Server đã ghi nhận tạm lời tự khai rà soát nội dung '
       + receipt.draft_digest.slice(0, 12) + '; hết hạn lúc ' + new Date(receipt.expires_at).toLocaleTimeString('vi-VN')
       + '. Không phải phê duyệt hoặc chứng nhận pháp lý.';
+    status('Đã ghi nhận rà soát. Có thể tải Word hoặc PDF demo.', 'success');
     contentReviewStatus.focus();
   } catch {
     if (request === reviewRequest) {
@@ -168,7 +170,7 @@ draftButton.addEventListener('click', async () => {
 async function downloadDocument(format) {
   const button = format === 'pdf' ? pdfButton : downloadButton;
   const label = format === 'pdf' ? 'PDF' : 'Word';
-  if (!currentDraft || !confirmedFacts || reviewedRevision !== revision || button.disabled) return;
+  if (!currentDraft || !reviewReceipt || !confirmedFacts || reviewedRevision !== revision || button.disabled) return;
   const request = ++exportRequest;
   const snapshot = {facts:confirmedFacts,...currentDraft};
   const controller = new AbortController(); exportAbort = controller;
@@ -176,9 +178,20 @@ async function downloadDocument(format) {
   exportStatus.textContent = 'Đang tạo file ' + label + ' demo…';
   status(exportStatus.textContent);
   try {
-    const response = await fetch('/api/handovers/' + format, {method:'POST',headers:{'Content-Type':'application/json'},
+    const response = await fetch('/api/handovers/' + format, {method:'POST',headers:{'Content-Type':'application/json','X-Review-Id':reviewReceipt.id},
       body:JSON.stringify(snapshot),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(format === 'pdf' ? 35000 : 10000)])});
     if (request !== exportRequest) return;
+    if (response.status === 410) {
+      reviewReceipt = null;
+      delete draftPanel.dataset.reviewedDraftDigest;
+      draftPanel.dataset.contentReviewState = 'required';
+      acknowledgeButton.disabled = false;
+      exportStatus.textContent = '';
+      contentReviewStatus.textContent = 'Bản ghi không còn hiệu lực. Hãy rà soát lại trước khi tải.';
+      status(contentReviewStatus.textContent, 'error');
+      acknowledgeButton.focus();
+      return;
+    }
     if (response.status === 409) {
       clearReview();
       status('Dữ kiện hoặc mẫu đã đổi. Hãy kiểm tra và tạo lại bản nháp trước khi tải ' + label + '.', 'error');
@@ -202,7 +215,7 @@ async function downloadDocument(format) {
       status(exportStatus.textContent, 'error');
     }
   } finally {
-    if (request === exportRequest) {exportAbort = null; downloadButton.disabled = pdfButton.disabled = !currentDraft;}
+    if (request === exportRequest) {exportAbort = null; downloadButton.disabled = pdfButton.disabled = !reviewReceipt;}
   }
 }
 downloadButton.addEventListener('click', () => downloadDocument('docx'));

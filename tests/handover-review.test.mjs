@@ -49,8 +49,29 @@ test('invalid capacity or lifetime cannot disable resource bounds',()=>{
   for(const options of [{maxEntries:0},{maxEntries:Infinity},{ttlMs:0},{ttlMs:NaN}])assert.throws(()=>createHandoverReviewStore(options),RangeError);
 });
 
-async function serve(run){
-  const server=createApp().listen(0,'127.0.0.1');await once(server,'listening');
+test('both exports require a live review for this content before rendering',async()=>{
+  let time=1000, conversions=0;
+  const reviewStore=createHandoverReviewStore({now:()=>time});
+  const original=snapshot(), changed=snapshot({...facts(),place:'Phòng B'});
+  const headers={'X-Review-Id':issue(reviewStore,original).id};
+  await serve(async post=>{
+    for(const format of ['docx','pdf']){
+      assert.equal((await post(format,original)).status,400);
+      assert.equal((await post(format,original,{'X-Review-Id':'fake'})).status,400);
+      assert.equal((await post(format,changed,headers)).status,409);
+    }
+    time+=900000;
+    for(const format of ['docx','pdf']){
+      const res=await post(format,original,headers);
+      assert.equal(res.status,410);
+      assert.equal(res.headers.has('content-disposition'),false);
+    }
+    assert.equal(conversions,0);
+  },{reviewStore,convertPdf:async()=>{conversions++;return Buffer.from('%PDF');}});
+});
+
+async function serve(run,options){
+  const server=createApp(options).listen(0,'127.0.0.1');await once(server,'listening');
   const base='http://127.0.0.1:'+server.address().port;
   const post=(route,body,headers={})=>fetch(base+'/api/handovers/'+route,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
   try{await run(post,base);}finally{await new Promise(r=>server.close(r));}
