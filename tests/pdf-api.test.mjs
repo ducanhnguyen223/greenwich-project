@@ -1,3 +1,4 @@
+import {reviewHeader} from './review-header.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {once} from 'node:events';
@@ -13,8 +14,11 @@ const fixture=Buffer.from('%PDF-1.7\nTEST ONLY\n%%EOF');
 async function serve(convertPdf,run) {
   const server=createApp({convertPdf}).listen(0,'127.0.0.1');
   await once(server,'listening'); const base='http://127.0.0.1:'+server.address().port;
-  const post=(body,headers={})=>fetch(base+'/api/handovers/pdf',{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
-  try {await run(post,base);} finally {await new Promise(r=>server.close(r));}
+  try {
+    const review=await reviewHeader(base,envelope);
+    const post=(body,headers={})=>fetch(base+'/api/handovers/pdf',{method:'POST',headers:{'Content-Type':'application/json',...review,...headers},body:JSON.stringify(body)});
+    await run(post,base,review);
+  } finally {await new Promise(r=>server.close(r));}
 }
 test('PDF route converts only a server-built matching Word snapshot with safe download headers',async()=>{
   await serve(async docx=>{assert.equal(docx.subarray(0,2).toString(),'PK');return fixture;},async post=>{
@@ -43,10 +47,10 @@ test('PDF never reaches the converter for mismatched/invalid facts or boundary v
 });
 test('renderer failures expose stable errors while Word remains available',async()=>{
   for(const [code,status] of [['pdf_unavailable',503],['pdf_busy',503],['pdf_timeout',504],['pdf_failed',500],['pdf_invalid',500]]) {
-    await serve(async()=>{throw new PdfConversionError(code);},async(post,base)=>{
+    await serve(async()=>{throw new PdfConversionError(code);},async(post,base,review)=>{
       const res=await post(envelope); assert.equal(res.status,status);
       assert.equal((await res.json()).errors[0].code,code);
-      const word=await fetch(base+'/api/handovers/docx',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(envelope)});
+      const word=await fetch(base+'/api/handovers/docx',{method:'POST',headers:{...review,'Content-Type':'application/json'},body:JSON.stringify(envelope)});
       assert.equal(word.status,200); assert.equal(Buffer.from(await word.arrayBuffer()).subarray(0,2).toString(),'PK');
     });
   }
@@ -57,9 +61,9 @@ test('closing a PDF request cancels its in-flight conversion',async()=>{
   await serve(async(_docx,signal)=>{
     started(); await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
     cancelled(); throw new PdfConversionError('pdf_cancelled');
-  },async(_post,base)=>{
+  },async(_post,base,review)=>{
     const controller=new AbortController();
-    const response=fetch(base+'/api/handovers/pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(envelope),signal:controller.signal});
+    const response=fetch(base+'/api/handovers/pdf',{method:'POST',headers:{...review,'Content-Type':'application/json'},body:JSON.stringify(envelope),signal:controller.signal});
     const rejected=assert.rejects(response,{name:'AbortError'});
     await ready; controller.abort(); await rejected;
     await Promise.race([stopped,new Promise((_,reject)=>{const t=setTimeout(()=>reject(new Error('converter was not cancelled')),2000);t.unref();})]);

@@ -198,7 +198,7 @@ Focused checks: `node --test tests/handover-draft.test.mjs` and `node --test tes
 
 ### Tải Word demo / Demo DOCX export
 
-Sau khi xem bản nháp, chọn **Tải Word demo**. Nút chỉ dùng snapshot đang hiển thị; sửa dữ kiện, kiểm tra lại hoặc tạo nháp mới sẽ vô hiệu hóa bản tải cũ. Mất mạng có thể thử lại khi dữ kiện không đổi; nếu mẫu/snapshot đã đổi thì phải kiểm tra và tạo lại nháp. Trình duyệt nhận file không có nghĩa người dùng đã lưu hoặc duyệt nội dung.
+Sau khi chọn **Tôi đã rà soát bản nháp này** và nhận xác nhận từ server, chọn **Tải Word demo**. Nút chỉ dùng snapshot đang hiển thị; sửa dữ kiện, kiểm tra lại hoặc tạo nháp mới sẽ vô hiệu hóa bản tải cũ. Mất mạng có thể thử lại khi dữ kiện không đổi; nếu mẫu/snapshot đã đổi thì phải kiểm tra và tạo lại nháp. Trình duyệt nhận file không có nghĩa người dùng đã lưu hoặc duyệt nội dung.
 
 `POST /api/handovers/docx` nhận `{ facts, facts_digest, template_version, draft_digest }`, trong đó các digest và phiên bản lấy từ bản nháp vừa tạo. Server kiểm tra lại facts, dựng lại bản nháp chuẩn rồi so khớp cả dữ kiện/mẫu/nội dung; không nhận HTML, blocks tùy ý hoặc trạng thái "đã duyệt" từ client. Thành công trả file `VanBanAI-Handover-Demo.docx`; envelope sai trả 400, facts sai trả 422, snapshot/mẫu/nội dung không khớp trả 409. Các giới hạn local Host/Origin, JSON 100 KB và không lưu dữ liệu vẫn áp dụng.
 
@@ -210,7 +210,7 @@ Focused checks: `node --test tests/handover-docx.test.mjs` and `node --test test
 
 ### Tải PDF demo / Demo PDF export
 
-Sau khi tạo nháp, chọn **Tải PDF demo**. API `POST /api/handovers/pdf` nhận cùng `{ facts, facts_digest, template_version, draft_digest }` như Word: kiểm lại dữ kiện/snapshot/nội dung, dựng DOCX phía server rồi mới chuyển PDF. Không nhận file upload hay đường dẫn từ trình duyệt. File tải có tên cố định `VanBanAI-Handover-Demo.pdf`, cùng nhãn DEMO/chưa duyệt và template/digest; không chứng nhận pháp lý.
+Sau khi rà soát, chọn **Tải PDF demo**. API `POST /api/handovers/pdf` nhận cùng `{ facts, facts_digest, template_version, draft_digest }` như Word: kiểm lại dữ kiện/snapshot/nội dung, dựng DOCX phía server rồi mới chuyển PDF. Không nhận file upload hay đường dẫn từ trình duyệt. File tải có tên cố định `VanBanAI-Handover-Demo.pdf`, cùng nhãn DEMO/chưa duyệt và template/digest; không chứng nhận pháp lý.
 
 Cần LibreOffice trên macOS/Linux: mặc định dùng `/Applications/LibreOffice.app/Contents/MacOS/soffice` trên Mac, `soffice` trên PATH ở Linux. Nếu đã cài nơi khác, chỉ định đường dẫn binary khi khởi động, ví dụ `SOFFICE_PATH=/opt/libreoffice/program/soffice npm start`. Không cần thêm key/model hoặc daemon. Chỉ một lượt chuyển PDF trong mỗi process, không giữ hàng đợi; process khác không chia sẻ giới hạn này.
 
@@ -238,9 +238,13 @@ Sau khi tạo nháp, nút **Tôi đã rà soát bản nháp này** gửi snapsho
 
 Each app instance keeps at most100 records for15 minutes in RAM, containing only ID/content digest/state/expiry—not the facts. Expired entries are reclaimed on issue/check, without a timer or daemon. Capacity returns503 `review_capacity` rather than evicting live records. Restart loses the map. This is a bounded store, not a distributed service or production rate limiter; local callers are not authenticated. Records returned to callers are copies.
 
-The browser keeps its returned reference only in memory, never in DOM/logs/localStorage/sessionStorage or the existing export envelope. Edits, row changes, revalidation, regeneration, reload and409 clear the tab's acknowledgement and cancel pending requests. This does **not** revoke an already issued server record: it still describes its old content until expiry. Checking it against new canonical content fails; identical canonical content remains the same revision. The displayed expiry is historical record metadata, not a continuously refreshed validity indicator. Restart/expiry must be checked server-side before any future gated action.
+The browser keeps its returned reference only in memory, never in DOM/logs/localStorage/sessionStorage or the existing export envelope. Edits, row changes, revalidation, regeneration, reload and409 clear the tab's acknowledgement and cancel pending requests. This does **not** revoke an already issued server record: it still describes its old content until expiry. Checking it against new canonical content fails; identical canonical content remains the same revision. The displayed expiry is historical record metadata, not a continuously refreshed validity indicator. The server checks validity when each export starts, not again when conversion finishes.
 
-Both demo downloads remain available before and after acknowledgement; this slice is **not an export-approval gate** and does not change the draft's `review_required` status or the files' DEMO/unapproved labels. Enforcing reviewed export is W10-C, not implemented here. The control supports keyboard activation and focuses its status message. Focused checks: `node --test tests/handover-review.test.mjs` and `node --test --test-name-pattern='acknowledgement|review JSON|server review mismatch|shows content revision' tests/browser/form.test.mjs`.
+### Điều kiện tải / Export check
+
+Cả Word và PDF yêu cầu header `X-Review-Id` chứa `review.id` từ API rà soát, ngoài bốn trường JSON của bản nháp. Nếu server khởi động lại hoặc mã hết hạn, hãy rà soát lại trên cùng bản nháp. Nếu nội dung đổi, phải tạo và rà soát bản nháp mới. File vẫn mang nhãn DEMO/chưa duyệt.
+
+Both download routes check the same server record before rendering. Missing or malformed IDs return 400, a different revision returns 409, and an expired or unknown ID returns 410. Old clients must reload. This records a self-declaration, not authenticated approval. Run `node --test tests/handover-review.test.mjs` and `npm run test:web` to check the flow.
 
 ## Tài liệu tham khảo / References
 
