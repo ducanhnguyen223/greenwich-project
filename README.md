@@ -246,6 +246,19 @@ Cả Word và PDF yêu cầu header `X-Review-Id` chứa `review.id` từ API r�
 
 Both download routes check the same server record before rendering. Missing or malformed IDs return 400, a different revision returns 409, and an expired or unknown ID returns 410. Old clients must reload. This records a self-declaration, not authenticated approval. Run `node --test tests/handover-review.test.mjs` and `npm run test:web` to check the flow.
 
+### Kết nối DeepSeek / DeepSeek adapter
+
+Module phía server tại [src/ai/deepseek.ts](src/ai/deepseek.ts) chưa nối vào form.
+Biên bản hiện vẫn tạo theo mẫu. Test dùng phản hồi giả, không cần API key.
+
+The server-only factory `createDeepSeek(apiKey)` implements `AiProvider.generate({ system, input })`.
+It adapts transport logic from the VanBanAI prototype (`src/model.ts`, fff3ae4).
+Each explicit call sends one request to [DeepSeek Flash](https://api-docs.deepseek.com/)
+with a 90-second timeout, 2,500 output token cap and 250,000-byte response limit.
+No redirects, retries or fallback. Supply credentials only from server configuration.
+The returned text is untrusted, not a validated draft. Do not send personal data.
+Run `node --test tests/deepseek.test.mjs` offline with the injected transport.
+
 ## Tài liệu tham khảo / References
 
 - Chính phủ Việt Nam, [Nghị định 30/2020/NĐ-CP về công tác văn thư](https://vanban.chinhphu.vn/default.aspx?docid=199378&pageid=27160).
