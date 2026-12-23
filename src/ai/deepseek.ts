@@ -35,7 +35,7 @@ async function readCompletion(response: Response) {
 export function createDeepSeek(apiKey: string | undefined, transport: typeof fetch = fetch): AiProvider {
   if (!apiKey || !/^[!-~]+$/.test(apiKey)) throw new ProviderError('configuration');
   return {
-    async generate({ system, input }) {
+    async generate({ system, input, json }) {
       if (!system?.trim() || !input?.trim()) throw new ProviderError('invalid_input');
       const signal = AbortSignal.timeout(90_000);
       try {
@@ -44,6 +44,7 @@ export function createDeepSeek(apiKey: string | undefined, transport: typeof fet
           headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
           body: JSON.stringify({
             model: 'deepseek-flash', max_tokens: 2500, stream: false, thinking: { type: 'disabled' },
+            ...(json ? { response_format: { type: 'json_object' } } : {}),
             messages: [{ role: 'system', content: system }, { role: 'user', content: input }]
           })
         });

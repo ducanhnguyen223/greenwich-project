@@ -1,5 +1,5 @@
 export interface AiProvider {
-  generate(request: { system: string; input: string }): Promise<string>;
+  generate(request: { system: string; input: string; json?: boolean }): Promise<string>;
 }
 
 type Failure = 'configuration' | 'invalid_input' | 'authentication' | 'rate_limit'
