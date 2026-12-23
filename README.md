@@ -259,6 +259,26 @@ No redirects, retries or fallback. Supply credentials only from server configura
 The returned text is untrusted, not a validated draft. Do not send personal data.
 Run `node --test tests/deepseek.test.mjs` offline with the injected transport.
 
+### Tiếp nhận hội thoại / Conversational intake (local API)
+
+Gửi JSON đến `POST /api/intake` với dữ liệu giả:
+
+```json
+{"prompt":"Công ty tôi vừa cấp cho nhân viên Nguyễn Văn A một chiếc MacBook Air M4 để làm việc, giúp tôi soạn giấy tờ bàn giao."}
+```
+
+Với `needs_input`, gửi lại `{answers, field, answer}`: giữ nguyên hai giá trị đầu
+từ phản hồi và nhập một câu trả lời cho trường được hỏi. Nếu có `options`, dùng
+mã lựa chọn. Khi nhận `confirm_facts`, cho người dùng kiểm tra trước khi gửi
+`facts` sang `POST /api/handovers/drafts`. Chưa tích hợp vào giao diện.
+
+The server stores no conversation. Default extraction uses a narrow offline
+pattern for one equipment allocation. For `unknown`, `unsupported` or
+`multiple_items`, clarify or switch to manual entry where applicable.
+An optional injected provider receives the full initial prompt only; use
+synthetic data. Matching text spans does not prove correct assignment of roles.
+No live provider is enabled by default. See `tests/intake.test.mjs`.
+
 ### Kiểm tra nội dung ngoại tuyến / Offline review demo
 
 Chạy `node examples/ai-demo.mjs` để xem năm ca với người, thiết bị và nguồn giả.
