@@ -15,10 +15,7 @@ const candidateSchema = z.strictObject({
 });
 export type Candidate = z.infer<typeof candidateSchema>;
 
-export function parseCandidate(raw: string): Candidate {
-  try {
-    if (Buffer.byteLength(raw) > 250_000) throw new Error();
-    const candidate = candidateSchema.parse(JSON.parse(raw));
+export function checkMembers(raw: string, retained: number) {
     // In valid JSON each unquoted colon represents one member. JSON.parse silently
     // collapses duplicate keys, including escaped spellings. Compare before returning.
     let quoted = false, members = 0;
@@ -27,8 +24,14 @@ export function parseCandidate(raw: string): Candidate {
       else if (raw[i] === '"') quoted = !quoted;
       else if (!quoted && raw[i] === ':') members++;
     }
-    const retained = candidate.clauses.reduce((n,c) => n + Object.keys(c).length, Object.keys(candidate).length);
     if (members !== retained) throw new Error();
+}
+
+export function parseCandidate(raw: string): Candidate {
+  try {
+    if (Buffer.byteLength(raw) > 250_000) throw new Error();
+    const candidate = candidateSchema.parse(JSON.parse(raw));
+    checkMembers(raw, candidate.clauses.reduce((n,c) => n + Object.keys(c).length, Object.keys(candidate).length));
     return candidate;
   } catch {
     throw new ProviderError('invalid_response');

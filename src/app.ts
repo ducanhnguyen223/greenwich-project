@@ -5,11 +5,14 @@ import { buildHandoverDraft } from './handover-draft.ts';
 import { buildHandoverDocx } from './handover-docx.ts';
 import { convertDocxToPdf, PdfConversionError } from './pdf-converter.ts';
 import { createHandoverReviewStore } from './handover-review.ts';
+import { intake } from './ai/intake.ts';
+import type { AiProvider } from './ai/provider.ts';
 
 const fail = (res: Response, status: number, code: string, message: string) =>
   res.status(status).json({ success: false, errors: [{ code, path: [], message }] });
 
-export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandoverReviewStore()} = {}) {
+export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandoverReviewStore(),
+  intakeProvider = undefined as AiProvider | undefined} = {}) {
   if (process.env.NODE_ENV === 'production') throw new Error('API này chỉ dành cho demo local.');
   // Local Host/Origin boundary and body limit adapted from prototype server.ts at c4d79c1.
   const app = express();
@@ -35,6 +38,10 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
     }
     next();
   }, express.json({ limit: '100kb', strict: false, inflate: false })];
+  app.post('/api/intake', jsonBody, async (req: Request, res: Response) => {
+    const result = await intake(req.body, intakeProvider);
+    res.status(result.status === 'invalid_input' ? 422 : 200).json(result);
+  });
   app.post('/api/handovers/validate', jsonBody, (req: Request, res: Response) => {
     const result = validateHandoverInput(req.body);
     res.status(result.success ? 200 : 422).json(result);
