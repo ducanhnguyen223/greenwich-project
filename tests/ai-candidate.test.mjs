@@ -21,6 +21,16 @@ test('strictly parses a single bounded JSON object, not prose or self-approval',
   }
 });
 
+test('duplicate keys cannot erase required questions or replace a citation',()=>{
+  const raw=JSON.stringify(candidate);
+  for(const invalid of [
+    raw.replace('"questions":[]','"questions":["Cần hỏi lại?"],"questions":[]'),
+    raw.replace('"evidence":','"evid\\u0065nce":"other","evidence":')
+  ]) assert.throws(()=>parseCandidate(invalid), {code:'invalid_response'});
+  const escaped={...candidate,questions:['Mã: "A:B" hay \\C?']};
+  assert.deepEqual(parseCandidate(JSON.stringify(escaped)),escaped);
+});
+
 test('missing or invalid fields request corrections; missing context abstains before generation', async () => {
   let calls=0;
   const provider={generate:async()=>{calls++;return JSON.stringify(candidate);}};

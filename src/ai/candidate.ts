@@ -18,7 +18,18 @@ export type Candidate = z.infer<typeof candidateSchema>;
 export function parseCandidate(raw: string): Candidate {
   try {
     if (Buffer.byteLength(raw) > 250_000) throw new Error();
-    return candidateSchema.parse(JSON.parse(raw));
+    const candidate = candidateSchema.parse(JSON.parse(raw));
+    // In valid JSON each unquoted colon represents one member. JSON.parse silently
+    // collapses duplicate keys, including escaped spellings. Compare before returning.
+    let quoted = false, members = 0;
+    for (let i = 0; i < raw.length; i++) {
+      if (quoted && raw[i] === '\\') i++;
+      else if (raw[i] === '"') quoted = !quoted;
+      else if (!quoted && raw[i] === ':') members++;
+    }
+    const retained = candidate.clauses.reduce((n,c) => n + Object.keys(c).length, Object.keys(candidate).length);
+    if (members !== retained) throw new Error();
+    return candidate;
   } catch {
     throw new ProviderError('invalid_response');
   }
