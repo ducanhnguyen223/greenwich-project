@@ -259,6 +259,25 @@ No redirects, retries or fallback. Supply credentials only from server configura
 The returned text is untrusted, not a validated draft. Do not send personal data.
 Run `node --test tests/deepseek.test.mjs` offline with the injected transport.
 
+### Kiểm tra nội dung ngoại tuyến / Offline review demo
+
+Chạy `node examples/ai-demo.mjs` để xem năm ca với người, thiết bị và nguồn giả.
+Không cần key. Form web vẫn theo mẫu; phần tham khảo chỉ hiện riêng trong demo,
+không đi vào Word/PDF hoặc tự tạo bản ghi rà soát.
+
+The demo injects a fake transport into the real adapter. It exercises the JSON
+parser, missing-field and evidence checks, and a constrained **extractive**
+review, not live generation. Only the handover intent and the selected fixture
+passage enter the user message. No party names or serial numbers are needed.
+Controlled topics: “lịch sử chỉnh sửa biên bản” and “kiểm tra tình trạng thiết bị”
+for internal use, “hoàn trả thiết bị” for temporary loans. Additional qualifiers
+cause abstention, not a guess. Passage hashes identify text, not legal authority.
+
+Questions stop review. Suggestions are untrusted and separate. Only one complete,
+unchanged quote with the matching ID can be shown for comparison. Narrow Vietnamese
+duplicate rules cover selected purpose/responsibility phrases, not general semantic
+equivalence. These development cases do not measure model accuracy or certify facts.
+
 ## Tài liệu tham khảo / References
 
 - Chính phủ Việt Nam, [Nghị định 30/2020/NĐ-CP về công tác văn thư](https://vanban.chinhphu.vn/default.aspx?docid=199378&pageid=27160).
