@@ -279,8 +279,14 @@ When a provider can separate a list, it returns indexed fields such as
 `items.0.name` and `items.1.serial` in the same flat answers object.
 The API asks about missing fields by row (1–30). Check the assignment of
 quantities and serials before confirming: text matching cannot prove it.
-An optional injected provider receives the full initial prompt only; use
-synthetic data. Matching text spans does not prove correct assignment of roles.
+For a natural follow-up, send `{answers, field, message}` instead of `answer`.
+The optional provider receives the initial prompt on start, then only the
+current field key and new message per follow-up, never the prior answers.
+Use synthetic data. Without a provider, `provider_required` preserves the
+answers for manual entry. For `needs_clarification`, no proposal was applied:
+compare `proposed` with `answers` and explicitly submit chosen values using
+single-field replies. Device updates are limited to the requested cell.
+Matching text spans does not prove correct assignment of roles.
 No live provider is enabled by default. See `tests/intake.test.mjs`.
 
 ### Kiểm tra nội dung ngoại tuyến / Offline review demo
