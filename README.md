@@ -275,6 +275,10 @@ mã lựa chọn. Khi nhận `confirm_facts`, cho người dùng kiểm tra trư
 The server stores no conversation. Default extraction uses a narrow offline
 pattern for one equipment allocation. For `unknown`, `unsupported` or
 `multiple_items`, clarify or switch to manual entry where applicable.
+When a provider can separate a list, it returns indexed fields such as
+`items.0.name` and `items.1.serial` in the same flat answers object.
+The API asks about missing fields by row (1–30). Check the assignment of
+quantities and serials before confirming: text matching cannot prove it.
 An optional injected provider receives the full initial prompt only; use
 synthetic data. Matching text spans does not prove correct assignment of roles.
 No live provider is enabled by default. See `tests/intake.test.mjs`.

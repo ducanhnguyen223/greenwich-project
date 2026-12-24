@@ -3,6 +3,7 @@ import { handoverTextSchema as text } from './handover-text.ts';
 
 // Item contract adapted from the local VanBanAI prototype, src/schema.ts at c4d79c1.
 
+export const maxHandoverItems = 30;
 export const handoverItemsSchema = z.array(z.strictObject({
   asset_id: text,
   name: text,
@@ -10,7 +11,7 @@ export const handoverItemsSchema = z.array(z.strictObject({
   quantity: z.number().int().positive().max(100000),
   unit: text,
   condition: text,
-})).min(1).max(30).superRefine((items, ctx) => {
+})).min(1).max(maxHandoverItems).superRefine((items, ctx) => {
   // Duplicate rule adapted from prototype src/schema.ts at c4d79c1, with array-relative paths.
   const seen = new Set<string>();
   items.forEach((item, index) => {
