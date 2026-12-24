@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildHandoverDraft } from '../src/handover-draft.ts';
-import { buildHandoverDocx } from '../src/handover-docx.ts';
+import { buildHandoverDocx, createInspectionExport } from '../src/handover-docx.ts';
 
 const facts = () => JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
 const request = (input=facts()) => {
@@ -20,6 +20,38 @@ function member(buffer, name) {
     return execFileSync('unzip', ['-p', file, name], {encoding:'utf8',maxBuffer:2000000});
   } finally { rmSync(dir, {recursive:true,force:true}); }
 }
+
+test('only the current acknowledged AI snapshot reaches both formats', async () => {
+  const text = 'Vào thời điểm kiểm tra, tình trạng {device} được ghi nhận là {condition}. Nội dung này không cấu thành cam kết bảo hành.';
+  const provider = {generate: async () => JSON.stringify({
+    clauses: [{text, fact:'handover_intent', evidence:'inspection:1'}], questions:[], suggestions:[]
+  })};
+  const conversions = [];
+  const session = createInspectionExport(provider, async bytes => {
+    conversions.push(bytes);
+    if (conversions.length === 2) session.invalidate();
+    return Buffer.from('%PDF-test');
+  });
+  const view = await session.generate(facts(), request().facts_digest);
+  const blocked = async value => assert.equal((await session.exportFiles(value)).code, 'review_required');
+  await blocked(view);
+  assert.equal(session.acknowledge(view), true);
+  const edited = structuredClone(view);
+  edited.draft.blocks.at(-1).text = 'Thêm phí';
+  await blocked(edited);
+  assert.equal(conversions.length, 0);
+  const files = await session.exportFiles(view);
+  assert.equal(files.buffer, conversions[0]);
+  assert.equal(files.pdf.toString(), '%PDF-test');
+  assert.equal(files.draft_digest, view.draft.draft_digest);
+  const body = member(files.buffer, 'word/document.xml');
+  assert.equal(body.split(view.paragraph).length, 2);
+  assert.ok(body.includes(view.draft.notice));
+  assert.ok(member(files.buffer, 'word/footer1.xml').includes(files.draft_digest.slice(0,12)));
+  await blocked(view); // invalidated during PDF conversion
+  await blocked(view);
+  assert.equal(conversions.length, 2);
+});
 
 test('exports an editable DOCX with exact preview content and visible demo boundaries', async () => {
   const result = await buildHandoverDocx(request());
