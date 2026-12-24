@@ -52,6 +52,24 @@ test('abstains instead of filling a different or ambiguous document', async () =
   ]) assert.equal((await intake({ prompt: input })).status, status);
 });
 
+test('does not collapse a second item into a single name or count units in the purpose', async () => {
+  const list = prompt.replace(' để', ' và một máy quét để');
+  assert.deepEqual(await intake({ prompt: list }), { status: 'multiple_items' });
+  const single = await intake({ prompt: prompt.replace('làm việc', 'kiểm tra một chiếc xe') });
+  assert.equal(single.answers['items.0.name'], 'MacBook Air M4');
+});
+
+test('provider routes a list without inventing a single row', async () => {
+  const input = { prompt: 'Bàn giao một laptop và một máy quét.' };
+  const provider = { async generate({ system }) {
+    assert.ok(system.includes('{"type":"multiple_items","answers":{}}'));
+    return '{"type":"multiple_items","answers":{}}';
+  } };
+  assert.deepEqual(await intake(input, provider), { status: 'multiple_items' });
+  await assert.rejects(intake(input, { generate: async () =>
+    '{"type":"device_handover","answers":{"items.1.name":"máy quét"}}' }), { code: 'invalid_response' });
+});
+
 test('provider extracts quoted spans only on the initial turn', async () => {
   let calls = 0;
   const provider = { async generate(request) {
