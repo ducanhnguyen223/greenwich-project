@@ -324,9 +324,17 @@ and cannot be exported with the template snapshot. No web route is enabled.
 checks the whole preview, including its source and revision. Call `invalidate()`
 on edits or restore. Starting generation also invalidates the previous review,
 even if generation fails or returns identical text. This is a self-acknowledgement,
-not proof of identity or permission to export.
+not proof of identity or permission to export via the template route.
 
-Run `node --test tests/ai-review.test.mjs` for offline positive and negative cases.
+For a synthetic document, use `createInspectionExport(provider)` in
+`src/handover-docx.ts` instead. It exposes the same review steps plus
+`exportFiles(preview)`. The session renders its own reviewed copy and converts
+those exact Word bytes to PDF. It withholds both files if the review expires
+through an edit or regeneration during conversion. The footer identifies the
+draft by its digest prefix. This is a local demo, not a signature or a web API.
+
+Run `node --test tests/ai-review.test.mjs tests/handover-docx.test.mjs` for
+offline cases. The export test uses real DOCX and a simulated PDF converter.
 
 ## Tài liệu tham khảo / References
 
