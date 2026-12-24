@@ -317,6 +317,15 @@ within a limited Vietnamese vocabulary. The device and condition are inserted
 locally. The source is a fixture, not a warranty or a legal reference.
 The digest detects changes, not consent. The preview requires human review
 and cannot be exported with the template snapshot. No web route is enabled.
+
+`createInspectionReview(provider)` keeps one document in memory. Call
+`generate(facts, confirmedDigest)`, show the returned preview, then call
+`acknowledge(preview)` only on explicit confirmation. `isAcknowledged(preview)`
+checks the whole preview, including its source and revision. Call `invalidate()`
+on edits or restore. Starting generation also invalidates the previous review,
+even if generation fails or returns identical text. This is a self-acknowledgement,
+not proof of identity or permission to export.
+
 Run `node --test tests/ai-review.test.mjs` for offline positive and negative cases.
 
 ## Tài liệu tham khảo / References

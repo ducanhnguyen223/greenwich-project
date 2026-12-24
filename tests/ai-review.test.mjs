@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { previewInspection, reviewSupplement } from '../src/ai/review.ts';
+import { createInspectionReview, previewInspection, reviewSupplement } from '../src/ai/review.ts';
 import { buildHandoverDraft, draftContentDigest } from '../src/handover-draft.ts';
 import { validateHandoverSnapshot } from '../src/handover-snapshot.ts';
 
@@ -15,6 +15,46 @@ const check=(text,input=facts)=>reviewSupplement(input,topic,fake({clauses:[{...
 const line = 'Tại thời điểm kiểm tra, tình trạng của {device} được ghi nhận là {condition}. Ghi nhận này không phải là cam kết bảo hành.';
 const inspect = (text, evidence = 'inspection:1') => fake({clauses:[{...clause, text, evidence}]});
 const base = buildHandoverDraft(facts).draft;
+
+test('acknowledgement binds the displayed draft, source and revision, not just its digest', async () => {
+  const session = createInspectionReview(inspect(line));
+  const first = await session.generate(facts, base.facts_digest);
+  assert.equal(session.isAcknowledged(first), false);
+  assert.equal(session.acknowledge(structuredClone(first)), true);
+  for (const edit of [
+    p => { p.draft.blocks.at(-1).text += ' Thêm phí.'; },
+    p => { p.evidence.quote = 'Khác'; },
+    p => { p.paragraph = 'Khác'; }
+  ]) {
+    const changed = structuredClone(first);
+    edit(changed);
+    assert.equal(session.isAcknowledged(changed), false);
+    assert.equal(session.acknowledge(changed), false);
+  }
+  assert.equal(session.isAcknowledged(first), true);
+  session.invalidate();
+  assert.equal(session.isAcknowledged(first), false);
+  const restored = await session.generate(facts, base.facts_digest);
+  assert.equal(restored.draft.draft_digest, first.draft.draft_digest);
+  assert.equal(session.acknowledge(first), false);
+  assert.equal(session.isAcknowledged(restored), false);
+  assert.equal(session.acknowledge(restored), true);
+  await session.generate({...facts, place:'Khác'}, base.facts_digest);
+  assert.equal(session.isAcknowledged(restored), false);
+});
+
+test('a late response cannot replace a newer reviewed preview', async () => {
+  let finish;
+  const slow = new Promise(resolve => { finish = resolve; });
+  const responses = [slow, inspect(line).generate()];
+  const session = createInspectionReview({generate: () => responses.shift()});
+  const old = session.generate(facts, base.facts_digest);
+  const latest = await session.generate(facts, base.facts_digest);
+  assert.equal(session.acknowledge(latest), true);
+  finish(await inspect(line).generate());
+  assert.equal((await old).status, 'superseded');
+  assert.equal(session.isAcknowledged(latest), true);
+});
 
 test('inspection preview fills local facts once and cannot use the template export path', async () => {
   const result = await previewInspection(facts, base.facts_digest, { async generate(request) {

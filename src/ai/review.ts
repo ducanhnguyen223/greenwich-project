@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { buildHandoverDraft, draftContentDigest } from '../handover-draft.ts';
 import { validateHandoverInput } from '../handover-input.ts';
 import { parseCandidate, prepareHandover } from './candidate.ts';
@@ -63,6 +65,39 @@ export async function previewInspection(input: unknown, confirmedDigest: string,
   };
   return { status: 'review_required' as const, evidence, paragraph,
     draft: { ...content, draft_digest: draftContentDigest(content) } };
+}
+
+// One in-memory session per document. Even restoring identical text starts a new review.
+export function createInspectionReview(provider: AiProvider) {
+  type Preview = Extract<Awaited<ReturnType<typeof previewInspection>>, {status: 'review_required'}>;
+  let revision = '';
+  let pending: (Preview & {revision: string}) | undefined;
+  let acknowledged = false;
+  function invalidate() {
+    revision = randomUUID();
+    pending = undefined;
+    acknowledged = false;
+  }
+  return {
+    invalidate,
+    async generate(input: unknown, confirmedDigest: string) {
+      invalidate();
+      const requested = revision;
+      const result = await previewInspection(input, confirmedDigest, provider);
+      if (requested !== revision) return { status: 'superseded' as const };
+      if (result.status !== 'review_required') return result;
+      pending = { ...result, revision };
+      return structuredClone(pending);
+    },
+    acknowledge(displayed: unknown) {
+      if (!pending || !isDeepStrictEqual(displayed, pending)) return false;
+      acknowledged = true;
+      return true;
+    },
+    isAcknowledged(displayed: unknown) {
+      return acknowledged && isDeepStrictEqual(displayed, pending);
+    }
+  };
 }
 
 export async function reviewSupplement(input: unknown, topic: string, provider: AiProvider) {
