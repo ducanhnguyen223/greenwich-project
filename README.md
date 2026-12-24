@@ -308,6 +308,17 @@ unchanged quote with the matching ID can be shown for comparison. Narrow Vietnam
 duplicate rules cover selected purpose/responsibility phrases, not general semantic
 equivalence. These development cases do not measure model accuracy or certify facts.
 
+### Bản xem trước tình trạng / Inspection preview
+
+`previewInspection(facts, confirmedDigest, provider)` in `src/ai/review.ts`
+is a separate single-device experiment. After simulated facts confirmation,
+it retrieves the synthetic inspection passage and asks for two sentences
+within a limited Vietnamese vocabulary. The device and condition are inserted
+locally. The source is a fixture, not a warranty or a legal reference.
+The digest detects changes, not consent. The preview requires human review
+and cannot be exported with the template snapshot. No web route is enabled.
+Run `node --test tests/ai-review.test.mjs` for offline positive and negative cases.
+
 ## Tài liệu tham khảo / References
 
 - Chính phủ Việt Nam, [Nghị định 30/2020/NĐ-CP về công tác văn thư](https://vanban.chinhphu.vn/default.aspx?docid=199378&pageid=27160).
