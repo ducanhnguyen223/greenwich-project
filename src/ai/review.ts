@@ -1,6 +1,6 @@
-import { buildHandoverDraft } from '../handover-draft.ts';
+import { buildHandoverDraft, draftContentDigest } from '../handover-draft.ts';
 import { validateHandoverInput } from '../handover-input.ts';
-import { prepareHandover } from './candidate.ts';
+import { parseCandidate, prepareHandover } from './candidate.ts';
 import { retrieveFixture } from './evidence.ts';
 import type { AiProvider } from './provider.ts';
 
@@ -16,6 +16,53 @@ function comparisonKey(text: string) {
     .replace(/ (?:được cấp|được giao) (?:để )?phục vụ /gu, ' phục vụ ')
     .replace(/ (?:việc giao nhận )?không (?:làm thay đổi chủ|chuyển giao quyền) sở hữu$/u,
       ' không chuyển quyền sở hữu');
+}
+
+// Controlled Vietnamese for inspection: only the wording varies, never the disclaimer.
+const inspection = /^(?:Tại|Vào) thời điểm kiểm tra, tình trạng (?:của )?\{device\} được ghi nhận (?:là|như sau:) \{condition\}\. (?:Ghi nhận này|Việc ghi nhận này|Nội dung này) không (?:phải là|cấu thành) cam kết bảo hành\.$/u;
+
+export async function previewInspection(input: unknown, confirmedDigest: string, provider: AiProvider) {
+  const validated = validateHandoverInput(input);
+  if (!validated.success) return { status: 'needs_input' as const, errors: validated.errors };
+  const facts = validated.data;
+  const base = buildHandoverDraft(facts);
+  if (!base.success || base.draft.facts_digest !== confirmedDigest)
+    return { status: 'needs_confirmation' as const };
+  if (facts.items.length !== 1) return { status: 'unsupported_scope' as const };
+  const evidence = retrieveFixture(facts.handover_intent, 'kiểm tra tình trạng thiết bị');
+  if (!evidence?.answerable || evidence.id !== 'inspection:1') return { status: 'no_evidence' as const };
+  const raw = await provider.generate({
+    system: [
+      'Soạn đúng một đoạn biên bản theo nguồn giả lập. Chỉ trả JSON.',
+      'Dùng đúng hai câu sau, chọn một cách diễn đạt trong mỗi ngoặc vuông, giữ nguyên {device} và {condition}:',
+      '[Tại|Vào] thời điểm kiểm tra, tình trạng [của ]{device} được ghi nhận [là|như sau:] {condition}.',
+      '[Ghi nhận này|Việc ghi nhận này|Nội dung này] không [phải là|cấu thành] cam kết bảo hành.',
+      'Không thêm nghĩa vụ, căn cứ hoặc dữ kiện. Nếu không đủ nguồn trả clauses rỗng.',
+      '{"clauses":[{"text":"...","fact":"handover_intent","evidence":"inspection:1"}],"questions":[],"suggestions":[]}'
+    ].join('\n'),
+    input: JSON.stringify({ handover_intent: facts.handover_intent, evidence: { id: evidence.id, quote: evidence.quote } }),
+    json: true
+  });
+  const { clauses, questions } = parseCandidate(raw);
+  if (questions.length) return { status: 'needs_input' as const, questions };
+  if (!clauses.length) return { status: 'abstained' as const };
+  if (clauses.length !== 1 || clauses[0].evidence !== evidence.id || !inspection.test(clauses[0].text))
+    return { status: 'blocked' as const };
+  const item = facts.items[0];
+  const paragraph = clauses[0].text.replace(/\{device\}|\{condition\}/g,
+    key => key === '{device}' ? item.name : item.condition);
+  if ([facts.purpose, facts.responsibilities].some(value =>
+    [paragraph, evidence.quote].some(line => comparisonKey(value) === comparisonKey(line))))
+    return { status: 'blocked' as const };
+  const content = {
+    ...base.draft, generation_kind: 'ai_inspection_preview' as const,
+    notice: 'DEMO — Đoạn AI dùng nguồn giả lập, chưa duyệt, không dùng để xuất.',
+    blocks: [...base.draft.blocks,
+      { kind: 'heading' as const, text: 'Ghi nhận tình trạng (AI, nguồn giả lập ' + evidence.id + ')' },
+      { kind: 'paragraph' as const, text: paragraph }]
+  };
+  return { status: 'review_required' as const, evidence, paragraph,
+    draft: { ...content, draft_digest: draftContentDigest(content) } };
 }
 
 export async function reviewSupplement(input: unknown, topic: string, provider: AiProvider) {

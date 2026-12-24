@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { reviewSupplement } from '../src/ai/review.ts';
+import { previewInspection, reviewSupplement } from '../src/ai/review.ts';
+import { buildHandoverDraft, draftContentDigest } from '../src/handover-draft.ts';
+import { validateHandoverSnapshot } from '../src/handover-snapshot.ts';
 
 const facts=JSON.parse(readFileSync(new URL('../examples/handover.valid.json',import.meta.url)));
 const topic='lịch sử chỉnh sửa biên bản';
@@ -9,6 +11,43 @@ const quote='Mỗi lần chỉnh sửa biên bản tạo một phiên bản mớ
 const clause={text:quote,fact:'handover_intent',evidence:'history:1'};
 const fake=(changes={})=>({generate:async()=>JSON.stringify({clauses:[clause],questions:[],suggestions:[],...changes})});
 const check=(text,input=facts)=>reviewSupplement(input,topic,fake({clauses:[{...clause,text}]}));
+
+const line = 'Tại thời điểm kiểm tra, tình trạng của {device} được ghi nhận là {condition}. Ghi nhận này không phải là cam kết bảo hành.';
+const inspect = (text, evidence = 'inspection:1') => fake({clauses:[{...clause, text, evidence}]});
+const base = buildHandoverDraft(facts).draft;
+
+test('inspection preview fills local facts once and cannot use the template export path', async () => {
+  const result = await previewInspection(facts, base.facts_digest, { async generate(request) {
+    assert.deepEqual(Object.keys(JSON.parse(request.input)), ['handover_intent', 'evidence']);
+    assert.ok(!request.input.includes(facts.items[0].name));
+    return inspect(line).generate();
+  } });
+  assert.equal(result.status, 'review_required');
+  assert.equal(result.evidence.kind, 'fixture');
+  assert.equal(result.paragraph, line.replace('{device}', 'Laptop mẫu').replace('{condition}', 'Tốt'));
+  assert.equal(result.draft.blocks.at(-1).text, result.paragraph);
+  assert.equal(result.draft.draft_digest, draftContentDigest(result.draft));
+  assert.notEqual(result.draft.draft_digest, base.draft_digest);
+  assert.equal(validateHandoverSnapshot({ facts, facts_digest: base.facts_digest,
+    template_version: base.template_version, draft_digest: result.draft.draft_digest }).status, 409);
+});
+
+test('no paid call for stale facts, missing source or a list outside the preview scope', async () => {
+  const never = { generate: async () => assert.fail('unexpected call') };
+  assert.equal((await previewInspection({...facts, place:'Khác'}, base.facts_digest, never)).status, 'needs_confirmation');
+  for (const [input, status] of [
+    [{...facts, handover_intent:'temporary_loan'}, 'no_evidence'],
+    [{...facts, items:[...facts.items, {...facts.items[0],asset_id:'TB-02'}]}, 'unsupported_scope']
+  ]) assert.equal((await previewInspection(input, buildHandoverDraft(input).draft.facts_digest, never)).status, status);
+});
+
+test('rejects a lost negation, extra obligation, wrong reference or duplicated evidence', async () => {
+  for (const provider of [inspect(line.replace('không ','')), inspect(line+' Phải trả phí.'),
+    inspect(line, 'history:1'), inspect(line.replace('{condition}', 'mới'))])
+    assert.equal((await previewInspection(facts, base.facts_digest, provider)).status, 'blocked');
+  const input = {...facts, responsibilities:'Tình trạng thiết bị được ghi nhận tại thời điểm kiểm tra, không phải cam kết bảo hành.'};
+  assert.equal((await previewInspection(input, buildHandoverDraft(input).draft.facts_digest, inspect(line))).status, 'blocked');
+});
 
 test('fixture trace separates the reference from the unapproved draft and optional suggestions',async()=>{
   const result=await reviewSupplement(facts,topic,fake({suggestions:['Kiểm tra lại mã tài sản.']}));
