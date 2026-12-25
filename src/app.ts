@@ -1,6 +1,7 @@
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { fileURLToPath } from 'node:url';
 import { validateHandoverInput } from './handover-input.ts';
+import { validateAgreementInput } from './agreement-input.ts';
 import { buildHandoverDraft } from './handover-draft.ts';
 import { buildHandoverDocx } from './handover-docx.ts';
 import { convertDocxToPdf, PdfConversionError } from './pdf-converter.ts';
@@ -44,6 +45,10 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
   });
   app.post('/api/handovers/validate', jsonBody, (req: Request, res: Response) => {
     const result = validateHandoverInput(req.body);
+    res.status(result.success ? 200 : 422).json(result);
+  });
+  app.post('/api/agreements/validate', jsonBody, (req: Request, res: Response) => {
+    const result = validateAgreementInput(req.body);
     res.status(result.success ? 200 : 422).json(result);
   });
   app.post('/api/handovers/drafts', jsonBody, (req: Request, res: Response) => {

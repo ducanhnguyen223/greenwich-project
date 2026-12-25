@@ -1,0 +1,25 @@
+{
+  "provider": {
+    "legal_name": "Công ty Mẫu Sao", "identifier": "DEMO-A",
+    "address": "Địa chỉ mẫu A", "representative": "Người mẫu A", "authority": "Ủy quyền mẫu A"
+  },
+  "customer": {
+    "legal_name": "Công ty Mẫu Mây", "identifier": "DEMO-B",
+    "address": "Địa chỉ mẫu B", "representative": "Người mẫu B", "authority": "Ủy quyền mẫu B"
+  },
+  "effective_date": "2027-02-01",
+  "end_date": "2027-03-31",
+  "scope": "Phát triển trang tra cứu thiết bị mẫu.",
+  "deliverables": "Mã nguồn và hướng dẫn cài đặt.",
+  "acceptance_criteria": "Tra cứu đúng mã thiết bị trong bộ dữ liệu mẫu.",
+  "milestones": [
+    { "id": "M1", "title": "Bản chạy thử", "due_date": "2027-02-20" },
+    { "id": "M2", "title": "Bàn giao mã nguồn", "due_date": "2027-03-25" }
+  ],
+  "fee": { "amount": 30000000, "currency": "VND", "vat_treatment": "included" },
+  "payment_method": "Chuyển khoản",
+  "payment_schedule": [
+    { "amount": 10000000, "due_date": "2027-02-01" },
+    { "amount": 20000000, "due_date": "2027-03-31", "after_milestone": "M2" }
+  ]
+}
