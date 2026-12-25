@@ -289,6 +289,15 @@ single-field replies. Device updates are limited to the requested cell.
 Matching text spans does not prove correct assignment of roles.
 No live provider is enabled by default. See `tests/intake.test.mjs`.
 
+Try `Soạn biên bản cho Công ty B mượn 1 chiếc Canon R8 trong 7 ngày.`
+The local intake asks when the seven days start. Keep the returned
+`answers` and send `field: "loan_start"` with `answer: "khi nhận máy"`.
+Loan duration and start are optional as a pair, only for temporary loans.
+Changing a known intent requires a deliberate choice; re-enter the
+responsibilities and loan terms after changing it. No end date is inferred.
+Counts and serials that cannot be tied to the stated row need clarification.
+The offline recognizer covers only the documented sentence patterns.
+
 ### Kiểm tra nội dung ngoại tuyến / Offline review demo
 
 Chạy `node examples/ai-demo.mjs` để xem năm ca với người, thiết bị và nguồn giả.
@@ -302,6 +311,9 @@ passage enter the user message. No party names or serial numbers are needed.
 Controlled topics: “lịch sử chỉnh sửa biên bản” and “kiểm tra tình trạng thiết bị”
 for internal use, “hoàn trả thiết bị” for temporary loans. Additional qualifiers
 cause abstention, not a guess. Passage hashes identify text, not legal authority.
+For returns the accented word “hoàn” is required: “hoãn” means postponement.
+Checks for ownership and warranty conflicts cover explicit Vietnamese phrases,
+not every paraphrase. Do not treat a reviewable draft as verified.
 
 Questions stop review. Suggestions are untrusted and separate. Only one complete,
 unchanged quote with the matching ID can be shown for comparison. Narrow Vietnamese

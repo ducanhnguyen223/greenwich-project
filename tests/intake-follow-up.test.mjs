@@ -3,12 +3,85 @@ import { once } from 'node:events';
 import test from 'node:test';
 import { createApp } from '../src/app.ts';
 import { intake } from '../src/ai/intake.ts';
+import { buildHandoverDraft } from '../src/handover-draft.ts';
+import { readFileSync } from 'node:fs';
+
+test('retain a quoted loan duration, ask only about its start and include both in the draft',async()=>{
+  const prompt='Soạn biên bản cho Công ty B mượn 1 chiếc Canon R8 trong 7 ngày.';
+  const turn=await intake({prompt},{generate:async()=>JSON.stringify({type:'device_handover',
+    answers:{'items.0.name':'Canon R8','items.0.quantity':'1'}})});
+  assert.equal(turn.answers.handover_intent,'temporary_loan');
+  assert.equal(turn.field,'loan_start');
+  assert.match(turn.question,/7 ngày/);
+  const next=await intake({answers:turn.answers,field:turn.field,answer:'khi nhận máy'});
+  assert.equal(next.answers.loan_duration,'7 ngày');
+  assert.equal(next.answers.loan_start,'khi nhận máy');
+  assert.equal(next.answers['items.0.name'],'Canon R8');
+  const facts=JSON.parse(readFileSync(new URL('../examples/handover.valid.json',import.meta.url)));
+  const terms={loan_start:next.answers.loan_start,loan_duration:next.answers.loan_duration};
+  assert.equal(buildHandoverDraft({...facts,...terms}).success,false);
+  const loan={...facts,handover_intent:'temporary_loan'};
+  assert.equal(buildHandoverDraft({...loan,loan_duration:'7 ngày'}).success,false);
+  assert.ok(buildHandoverDraft({...loan,...terms}).draft.blocks.some(b=>b.text?.includes('7 ngày kể từ khi nhận máy')));
+  const changed=await intake({answers:next.answers,field:'handover_intent',answer:'ownership_transfer'});
+  assert.equal(changed.answers.loan_duration,undefined);
+  assert.equal(changed.answers.loan_start,undefined);
+});
 
 const field = 'delivering_party.organization';
 const answers = { 'items.0.name': 'Laptop', 'items.0.serial': 'PRIVATE-DEMO' };
 const message = 'Bên giao là Công ty Mẫu, người giao Minh A, Trưởng phòng IT, bàn giao ngày mai.';
 const additions = { [field]: 'Công ty Mẫu', 'delivering_party.name': 'Minh A', 'delivering_party.role': 'Trưởng phòng IT' };
 const fake = values => ({ generate: async () => JSON.stringify({ answers: values }) });
+
+test('replace invalid answers; equivalent facts neither overwrite original spelling nor conflict',async()=>{
+  for (const [key,old,value,want] of [
+    ['handover_date','2027-02-30','2027-02-28','2027-02-28'],
+    ['items.0.quantity','0','2','2'],['items.0.quantity','1','một','1'],
+    ['receiving_party.name','Hà','Hà'.normalize('NFD'),'Hà']
+  ]) {
+    const turn = await intake({answers:{...answers,[key]:old},field:key,message:value},fake({[key]:value}));
+    assert.equal(turn.status,'needs_input');
+    assert.equal(turn.answers[key],want);
+  }
+});
+
+test('a bad new date never replaces an existing valid date',async()=>{
+  const field='handover_date';
+  const turn=await intake({answers:{[field]:'2027-02-28'},field,message:'2027-02-30'},fake({[field]:'2027-02-30'}));
+  assert.equal(turn.status,'needs_input');
+  assert.equal(turn.answers[field],'2027-02-28');
+  assert.equal(turn.field,field);
+});
+
+test('explicit intent change requires confirmation and a fresh responsibility statement',async()=>{
+  const field='handover_intent';
+  const previous={...answers,[field]:'temporary_loan',responsibilities:'Trả máy sau 7 ngày.'};
+  const turn=await intake({answers:previous,field,message:'À thực ra tôi bán luôn máy này cho họ.'});
+  assert.equal(turn.status,'needs_clarification');
+  assert.equal(turn.proposed[field],'ownership_transfer');
+  assert.deepEqual(turn.answers,previous);
+  const accepted=await intake({answers:turn.answers,field,answer:turn.proposed[field]});
+  assert.equal(accepted.answers.responsibilities,undefined);
+  assert.equal(accepted.answers['items.0.serial'],'PRIVATE-DEMO');
+  const negated=await intake({answers:previous,field,message:'Không bán máy.'});
+  assert.equal(negated.proposed,undefined);
+  const purpose=await intake({answers:previous,field:'purpose',message:'để bán hàng'});
+  assert.equal(purpose.proposed,undefined);
+});
+
+test('offline loan clarifies missing start and keeps a stated one',async()=>{
+  const prompt = 'Soạn biên bản cho Công ty B mượn 1 chiếc Canon R8 trong 7 ngày';
+  const turn = await intake({prompt});
+  assert.equal(turn.field,'loan_start');
+  assert.equal(turn.answers['items.0.name'],'Canon R8');
+  assert.equal(turn.answers['receiving_party.organization'],'Công ty B');
+  const next = await intake({prompt:prompt+' kể từ ngày giao máy.'});
+  assert.equal(next.answers.loan_start,'ngày giao máy');
+  assert.notEqual(next.field,'loan_start');
+  const updated = await intake({answers:turn.answers,field:turn.field,message:'khi nhận máy'});
+  assert.equal(updated.answers.loan_start,'khi nhận máy');
+});
 
 test('HTTP follow-up collects several fields without sharing history or guessing a date', async t => {
   const requests = [];

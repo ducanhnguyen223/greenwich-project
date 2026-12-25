@@ -9,11 +9,13 @@ import { handoverTextSchema as text } from './handover-text.ts';
 const handoverInputSchema = z.strictObject({
   document_number: text, handover_date: handoverDateSchema, place: text,
   handover_intent: handoverIntentSchema, purpose: text, responsibilities: text,
+  loan_duration: text.optional(), loan_start: text.optional(),
   ...handoverPartiesSchema.shape,
   items: handoverItemsSchema,
 });
 
 const messages = {
+  loan_conflict: 'Chỉ ghi thời hạn mượn và mốc bắt đầu cho trường hợp cho mượn.',
   ownership_conflict: 'Nội dung về quyền sở hữu khác với hình thức bàn giao. Hai bên có chuyển quyền sở hữu không?',
   warranty_conflict: 'Ghi nhận tình trạng và cam kết bảo hành đang bị gộp. Hai bên thỏa thuận bảo hành riêng như thế nào?',
   required: 'Cần cung cấp thông tin này.',
@@ -37,6 +39,12 @@ export function validateHandoverInput(input: unknown) {
   const result = handoverInputSchema.safeParse(input);
   if (result.success) {
     const facts = result.data;
+    if (facts.loan_duration || facts.loan_start) {
+      if (facts.handover_intent !== 'temporary_loan')
+        return {success:false as const,errors:[{code:'loan_conflict' as const,path:['handover_intent'],message:messages.loan_conflict}]};
+      if (!facts.loan_duration || !facts.loan_start)
+        return {success:false as const,errors:[{code:'required' as const,path:[facts.loan_duration?'loan_start':'loan_duration'],message:messages.required}]};
+    }
     // Only flag explicit conflicts with the selected scope, never infer new terms.
     for (const field of ['purpose','responsibilities'] as const) {
       const clauses = facts[field].normalize('NFC').toLowerCase().split(/[.!?;,\r\n]+/u);

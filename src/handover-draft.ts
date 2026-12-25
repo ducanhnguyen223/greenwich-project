@@ -48,6 +48,8 @@ export function buildHandoverDraft(input: unknown) {
       rows: facts.items.map(item => [item.asset_id, item.name, item.serial, String(item.quantity), item.unit, item.condition]) },
     { kind: 'heading', text: 'Mục đích do người lập cung cấp' },
     { kind: 'paragraph', text: facts.purpose },
+    ...(facts.loan_duration ? [{ kind: 'paragraph' as const,
+      text: 'Thời hạn mượn: '+facts.loan_duration+' kể từ '+facts.loan_start }] : []),
     { kind: 'heading', text: 'Trách nhiệm do người lập cung cấp' },
     { kind: 'paragraph', text: facts.responsibilities },
   ];
