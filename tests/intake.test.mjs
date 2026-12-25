@@ -8,6 +8,47 @@ import { intake } from '../src/ai/intake.ts';
 const prompt = 'Công ty tôi vừa cấp cho nhân viên Nguyễn Văn A một chiếc MacBook Air M4 để làm việc, giúp tôi soạn giấy tờ bàn giao.';
 const facts = JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
 
+test('never count a model number, partial quantity or duration as equipment', async () => {
+  for (const [description, count] of [['Canon R8','8'],['12 chiếc Canon R8','1'],['Canon R8 trong 7 ngày','7']]) {
+    const turn = await intake({prompt:'Bàn giao '+description}, {generate:async()=>JSON.stringify({
+      type:'device_handover', answers:{'items.0.name':'Canon R8','items.0.quantity':count}
+    })});
+    assert.equal(turn.answers['items.0.name'],'Canon R8');
+    assert.equal(turn.answers['items.0.quantity'],undefined);
+    assert.equal(turn.field,'items.0.quantity');
+  }
+});
+
+test('ask again for swapped cells without losing names or valid cells', async () => {
+  const prompt = 'Bàn giao 1 chiếc Máy A serial T1 và 2 chiếc Máy B serial T2';
+  const answers = {'items.0.name':'Máy A','items.1.name':'Máy B',
+    'items.0.serial':'T2','items.1.serial':'T1','items.0.quantity':'2','items.1.quantity':'1'};
+  const result = await intake({prompt},{generate:async()=>JSON.stringify({type:'multiple_items',answers})});
+  assert.deepEqual(result.answers,{'items.0.name':'Máy A','items.1.name':'Máy B'});
+  assert.match(result.question,/dòng 1/);
+  const correct = {...answers,'items.0.serial':'T1','items.1.serial':'T2','items.0.quantity':'1','items.1.quantity':'2'};
+  const kept = await intake({prompt},{generate:async()=>JSON.stringify({type:'multiple_items',answers:correct})});
+  assert.deepEqual(kept.answers,correct);
+  const one = {type:'device_handover',answers:{'items.0.name':'Máy A'}};
+  assert.equal((await intake({prompt},{generate:async()=>JSON.stringify(one)})).status,'multiple_items');
+});
+
+test('follow-up cannot turn a partial count into a quantity', async () => {
+  const field = 'items.0.quantity';
+  const turn = await intake({answers:{'items.0.name':'Canon R8'},field,message:'12 chiếc'},
+    {generate:async()=>JSON.stringify({answers:{[field]:'1'}})});
+  assert.equal(turn.answers[field],undefined);
+  assert.equal(turn.field,field);
+});
+
+test('clarifies a second allocation instead of silently dropping a recipient', async () => {
+  for (const join of [', ', ' và ']) {
+    const prompt = 'Bàn giao cho nhân viên A một chiếc laptop để học'+join+'giao cho nhân viên B một chiếc máy in để in.';
+    assert.equal((await intake({prompt})).status,'multiple_items');
+  }
+  assert.equal((await intake({prompt:prompt.normalize('NFD')})).answers['items.0.name'],'MacBook Air M4');
+});
+
 test('local conversation asks only for gaps, corrects dates and reaches the draft API', async t => {
   const server = createApp().listen(0, '127.0.0.1');
   t.after(() => server.close());

@@ -10,6 +10,7 @@ const entries = ids => ids.map(asset_id => ({ ...item, asset_id }));
 
 for (const [label, ids] of [
   ['identical IDs', ['TB-001', 'TB-001']],
+  ['invisible separators', ['TB-001', 'T\u200bB-001\u200d']],
   ['case variants', ['tb-001', 'TB-001']],
   ['padded IDs', ['  TB-001 ', '\tTB-001\n']],
   ['canonical Unicode variants', ['MÁY-01', 'MA\u0301Y-01']],

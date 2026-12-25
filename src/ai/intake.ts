@@ -47,14 +47,47 @@ function rowCount(answers: z.infer<typeof partial>) {
 
 // shortcut: offline demo recognises a single explicitly described allocation, not general Vietnamese.
 function offline(prompt: string) {
+  prompt = prompt.normalize('NFC');
   if (/hợp đồng|đơn xin/iu.test(prompt)) return { type: 'unsupported', answers: {} };
   const match = /(?:cấp|giao) cho nhân viên ([^,.;\n]+?) (một|[0-9]+) chiếc ([^,.;\n]+?) để ([^,.;\n]+)/iu.exec(prompt);
   if (!match || !/bàn giao/iu.test(prompt) || /không|chưa/iu.test(prompt)) return { type: 'unknown', answers: {} };
-  if (/\s(?:và|cùng|kèm|chiếc|\+)\s/iu.test(match[3])) return { type: 'multiple_items', answers: {} };
+  if (/\s(?:và|cùng|kèm|chiếc|\+)\s/iu.test(match[3]) ||
+      /(?:cấp|giao) cho nhân viên /iu.test(prompt.slice(match.index + 1)))
+    return { type: 'multiple_items', answers: {} };
   return { type: 'device_handover', answers: {
     'receiving_party.name': match[1], 'receiving_party.role': 'nhân viên',
     'items.0.quantity': match[2], 'items.0.unit': 'chiếc', 'items.0.name': match[3], purpose: match[4]
   } };
+}
+
+// A literal span anywhere in the prompt does not establish which device it describes.
+function checkRows(prompt: string, answers: z.infer<typeof partial>, count: number) {
+  const ranges = [];
+  let cursor = 0;
+  for (let i=0; i<count; i++) {
+    const name = answers['items.'+i+'.name'];
+    if (!name && count > 1) throw new Error();
+    const start = name ? prompt.indexOf(name, cursor) : prompt.length;
+    if (start < 0) throw new Error();
+    cursor = start + (name?.length ?? 0);
+    ranges.push({start,end:cursor});
+  }
+  let ask;
+  for (const [i,{start,end}] of ranges.entries()) {
+    const before = prompt.slice(ranges[i-1]?.end ?? 0,start);
+    const after = prompt.slice(end,ranges[i+1]?.start);
+    const row = 'items.'+i+'.';
+    const quantity = before.match(/(?<![\p{L}\p{N}.,/-])(một|\d+)\s+(?:(?:chiếc|cái|bộ|máy)\s+)?$/iu)?.[1]
+      ?? after.match(/số lượng\s*:?\s*(một|\d+)(?![\p{L}\p{N}]|[.,]\d)/iu)?.[1];
+    const serial = after.match(/(?:serial|số sê-ri|sê-ri|s\/n)\s*:?\s*([\p{L}\p{N}_/-]+(?:\.[\p{L}\p{N}_/-]+)*)/iu)?.[1];
+    for (const [field, expected] of [[row+'quantity',quantity],[row+'serial',serial]] as const) {
+      if (answers[field] && answers[field] !== expected) {
+        delete answers[field];
+        ask ??= field;
+      }
+    }
+  }
+  return ask;
 }
 
 async function extract(prompt: string, provider: AiProvider) {
@@ -80,20 +113,15 @@ async function extract(prompt: string, provider: AiProvider) {
     checkMembers(raw, 2 + Object.keys(result.answers).length);
     const count = rowCount(result.answers);
     if (!count || (result.type !== 'multiple_items' && count > 1)) throw new Error();
-    if (result.type === 'multiple_items' && Object.keys(result.answers).length) {
-      if (count < 2) throw new Error();
-      let cursor = 0;
-      for (let i = 0; i < count; i++) {
-        const name = result.answers[`items.${i}.name`];
-        if (!name) throw new Error();
-        const offset = prompt.indexOf(name, cursor);
-        if (offset < 0) throw new Error();
-        cursor = offset + name.length;
-      }
-    }
+    if (result.type === 'multiple_items' && Object.keys(result.answers).length && count < 2) throw new Error();
     if (result.answers.handover_intent || Object.values(result.answers).some(value => !value || !prompt.includes(value)))
       throw new Error();
-    return result;
+    if (result.type === 'unknown' || result.type === 'unsupported') return {...result,ask:undefined};
+    const equipment = prompt.normalize('NFC').split(/\sđể\s/iu)[0];
+    if (Array.from(equipment.matchAll(/(?:^|\s)(?:một|\d+)\s+(?:chiếc|cái|bộ)\s/giu)).length > count)
+      return {type:'multiple_items' as const,answers:{},ask:undefined};
+    const ask = checkRows(prompt, result.answers, count);
+    return {...result, ask};
   } catch { throw new ProviderError('invalid_response'); }
 }
 
@@ -129,6 +157,10 @@ export async function intake(body: unknown, provider?: AiProvider) {
   if (initial.success) {
     const { prompt } = initial.data;
     const result = provider ? await extract(prompt, provider) : offline(prompt);
+    if ('ask' in result && result.ask) return {
+      status:'needs_input', document_type:'device_handover', answers:result.answers, field:result.ask,
+      question:'Mình chưa xác định chắc '+labels[result.ask]+'. Bạn xác nhận giúp mình nhé?'
+    };
     const rows = result.type === 'multiple_items' && Object.keys(result.answers).length > 0;
     if (result.type !== 'device_handover' && !rows) return { status: result.type };
     const parsed = partial.safeParse(result.answers);
@@ -144,6 +176,11 @@ export async function intake(body: unknown, provider?: AiProvider) {
     if (!rows || (field.startsWith('items.') && Number(field.split('.')[1]) >= rows)) return invalid;
     if (!provider) return { status: 'provider_required', answers: previous, field };
     const changes = await extractReply(message, field, provider);
+    if (field.endsWith('.quantity') && changes[field]) {
+      const count = message.match(/^(?:(?:số lượng|là)\s*:?\s*)?(một|\d+)(?:\s+(?:chiếc|cái|bộ|máy))?[.!]?$/iu)?.[1];
+      if (count !== changes[field]) return {status:'needs_input',answers:previous,field,
+        question:'Bạn cho biết riêng '+labels[field]+'?'};
+    }
     const conflicts = fields.filter(k => previous[k] && changes[k] && previous[k] !== changes[k]);
     if (conflicts.length) {
       const key = conflicts[0];

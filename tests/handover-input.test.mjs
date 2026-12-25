@@ -19,6 +19,10 @@ const errors = input => {
 };
 const codes = input => errors(input).map(({ code, path }) => ({ code, path }));
 
+test('a visually empty required field is not a fact', () => {
+  assert.equal(codes({...facts(),place:'\u200b\u200d'})[0].path[0],'place');
+});
+
 test('accepts complete facts using existing schemas and trims without mutating input', () => {
   const input = facts();
   input.place = '  Phòng mẫu  ';
