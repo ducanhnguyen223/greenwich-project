@@ -11,6 +11,7 @@ export const handoverItemsSchema = z.array(z.strictObject({
   quantity: z.number().int().positive().max(100000),
   unit: text,
   condition: text,
+  accessories: text.optional(), appearance: text.optional(),
 })).min(1).max(maxHandoverItems).superRefine((items, ctx) => {
   // Duplicate rule adapted from prototype src/schema.ts at c4d79c1, with array-relative paths.
   const seen = new Set<string>();

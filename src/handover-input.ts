@@ -10,11 +10,16 @@ const handoverInputSchema = z.strictObject({
   document_number: text, handover_date: handoverDateSchema, place: text,
   handover_intent: handoverIntentSchema, purpose: text, responsibilities: text,
   loan_duration: text.optional(), loan_start: text.optional(),
+  handover_time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional(),
+  copies: z.number().int().positive().optional(),
+  copies_delivering: z.number().int().nonnegative().optional(),
+  copies_receiving: z.number().int().nonnegative().optional(),
   ...handoverPartiesSchema.shape,
   items: handoverItemsSchema,
 });
 
 const messages = {
+  copies_conflict: 'Tổng số bản không khớp với số bản hai bên giữ.',
   loan_conflict: 'Chỉ ghi thời hạn mượn và mốc bắt đầu cho trường hợp cho mượn.',
   ownership_conflict: 'Nội dung về quyền sở hữu khác với hình thức bàn giao. Hai bên có chuyển quyền sở hữu không?',
   warranty_conflict: 'Ghi nhận tình trạng và cam kết bảo hành đang bị gộp. Hai bên thỏa thuận bảo hành riêng như thế nào?',
@@ -35,10 +40,27 @@ export type HandoverInputError = {
   message: string;
 };
 
+export type HandoverFacts = z.infer<typeof handoverInputSchema>;
+
+export function checkCopies(facts: Record<string, unknown>): HandoverInputError | undefined {
+  const {copies, copies_delivering: from, copies_receiving: to} = facts;
+  if (copies === undefined && from === undefined && to === undefined) return;
+  for (const key of ['copies','copies_delivering','copies_receiving'] as const) {
+    const n = facts[key];
+    if (n === undefined) return {code:'required',path:[key],message:messages.required};
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < (key === 'copies' ? 1 : 0))
+      return {code:'invalid_value',path:[key],message:messages.invalid_value};
+  }
+  if (typeof from === 'number' && typeof to === 'number' && copies !== from + to) return {code:'copies_conflict',path:['copies'],
+    message:'Biên bản có '+copies+' bản, bên giao giữ '+from+', bên nhận giữ '+to+'. Bạn kiểm tra lại số bản nhé?'};
+}
+
 export function validateHandoverInput(input: unknown) {
   const result = handoverInputSchema.safeParse(input);
   if (result.success) {
     const facts = result.data;
+    const issue = checkCopies(facts);
+    if (issue) return {success:false as const,errors:[issue]};
     if (facts.loan_duration || facts.loan_start) {
       if (facts.handover_intent !== 'temporary_loan')
         return {success:false as const,errors:[{code:'loan_conflict' as const,path:['handover_intent'],message:messages.loan_conflict}]};
