@@ -330,8 +330,17 @@ For a synthetic document, use `createInspectionExport(provider)` in
 `src/handover-docx.ts` instead. It exposes the same review steps plus
 `exportFiles(preview)`. The session renders its own reviewed copy and converts
 those exact Word bytes to PDF. It withholds both files if the review expires
-through an edit or regeneration during conversion. The footer identifies the
-draft by its digest prefix. This is a local demo, not a signature or a web API.
+through an edit or regeneration during conversion. Inspection v2 uses a
+Vietnamese handover layout with signature space, not a claim of signature.
+The table states the condition once; the text preserves the checked warranty
+qualification. The demo warning stays in the footer, the digest in the review
+record. The older deterministic web template is separate.
+
+`blankHandoverForm()` produces an editable, empty Word form without AI,
+case data or default responsibilities. The format draws on the
+[administrative presentation guidance](https://congbao.chinhphu.vn/tai-ve-van-ban-so-30-2020-nd-cp-30858-30246?format=pdf#page=21)
+and an [equipment handover example](https://cdtohieu.edu.vn/wp-content/uploads/2022/03/QT55-Quy-trinh-quan-ly-xuong-thuc-hanh-khoa-Co-khi-Dong-luc.pdf#page=22).
+It is not an official prescribed form. Check the receiving organisation's requirements.
 
 Run `node --test tests/ai-review.test.mjs tests/handover-docx.test.mjs` for
 offline cases. The export test uses real DOCX and a simulated PDF converter.

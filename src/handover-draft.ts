@@ -6,7 +6,8 @@ import { validateHandoverInput } from './handover-input.ts';
 export type DraftBlock = { kind: 'heading' | 'paragraph'; text: string }
   | { kind: 'table'; headers: string[]; rows: string[][] };
 
-type DraftContent = {document_type:string; mode:string; generation_kind:string;
+export type DraftContent = {document_type:string; mode:string; generation_kind:string;
+  formal?: {national:string; motto:string; number:string; signatures:string[][]};
   template_version:string; facts_digest:string; title:string; notice:string; blocks:DraftBlock[]};
 
 export function draftContentDigest(draft: DraftContent) {
@@ -15,7 +16,9 @@ export function draftContentDigest(draft: DraftContent) {
     draft.template_version,draft.facts_digest,draft.title,draft.notice,
     draft.blocks.map(block=>block.kind==='table'
       ? [block.kind,block.headers,block.rows] : [block.kind,block.text])];
-  return createHash('sha256').update(JSON.stringify(content)).digest('hex');
+  const f = draft.formal;
+  const reviewed = f ? [...content, f.national, f.motto, f.number, f.signatures] : content;
+  return createHash('sha256').update(JSON.stringify(reviewed)).digest('hex');
 }
 
 export function buildHandoverDraft(input: unknown) {
