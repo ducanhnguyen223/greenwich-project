@@ -65,7 +65,11 @@ test('inspection preview fills local facts once and cannot use the template expo
   assert.equal(result.status, 'review_required');
   assert.equal(result.evidence.kind, 'fixture');
   assert.equal(result.paragraph, line.replace('{device}', 'Laptop mẫu').replace('{condition}', 'Tốt'));
-  assert.equal(result.draft.blocks.at(-1).text, result.paragraph);
+  assert.equal(result.draft.blocks.find(b => b.kind === 'table').rows[0].at(-1), 'Tốt');
+  assert.ok(result.draft.blocks.some(b => b.text?.includes('không phải là cam kết bảo hành.')));
+  const changed = structuredClone(result.draft);
+  changed.formal.signatures[0][2] = 'Khác';
+  assert.notEqual(result.draft.draft_digest, draftContentDigest(changed));
   assert.equal(result.draft.draft_digest, draftContentDigest(result.draft));
   assert.notEqual(result.draft.draft_digest, base.draft_digest);
   assert.equal(validateHandoverSnapshot({ facts, facts_digest: base.facts_digest,

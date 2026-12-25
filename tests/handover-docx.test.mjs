@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildHandoverDraft } from '../src/handover-draft.ts';
-import { buildHandoverDocx, createInspectionExport } from '../src/handover-docx.ts';
+import { buildHandoverDocx, createInspectionExport, blankHandoverForm } from '../src/handover-docx.ts';
 
 const facts = () => JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
 const request = (input=facts()) => {
@@ -20,6 +20,13 @@ function member(buffer, name) {
     return execFileSync('unzip', ['-p', file, name], {encoding:'utf8',maxBuffer:2000000});
   } finally { rmSync(dir, {recursive:true,force:true}); }
 }
+
+test('blank form has no case data or preset obligations', async () => {
+  const body = member(await blankHandoverForm(facts()), 'word/document.xml');
+  assert.match(body, /BIÊN BẢN BÀN GIAO THIẾT BỊ/);
+  assert.match(body, /BÊN NHẬN/);
+  assert.doesNotMatch(body, /DEMO|Laptop|bảo hành|sở hữu|Người giao giả/);
+});
 
 test('only the current acknowledged AI snapshot reaches both formats', async () => {
   const text = 'Vào thời điểm kiểm tra, tình trạng {device} được ghi nhận là {condition}. Nội dung này không cấu thành cam kết bảo hành.';
@@ -45,9 +52,15 @@ test('only the current acknowledged AI snapshot reaches both formats', async () 
   assert.equal(files.pdf.toString(), '%PDF-test');
   assert.equal(files.draft_digest, view.draft.draft_digest);
   const body = member(files.buffer, 'word/document.xml');
-  assert.equal(body.split(view.paragraph).length, 2);
-  assert.ok(body.includes(view.draft.notice));
-  assert.ok(member(files.buffer, 'word/footer1.xml').includes(files.draft_digest.slice(0,12)));
+  for (const phrase of ['CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM','Độc lập - Tự do - Hạnh phúc',
+    'BIÊN BẢN BÀN GIAO THIẾT BỊ','Số: DEMO-01','ngày 08 tháng 12 năm 2026, tại Phòng mẫu',
+    'Mã tài sản','TB-01','Laptop mẫu','Tốt','không cấu thành cam kết bảo hành.',
+    'BÊN GIAO','BÊN NHẬN','(Ký, ghi rõ họ tên)']) assert.ok(body.includes(phrase), phrase);
+  assert.equal(body.split('Laptop mẫu').length, 2);
+  assert.equal(body.split('Người giao giả').length, 3);
+  assert.equal(body.split('Người nhận giả').length, 3);
+  assert.doesNotMatch(body,/inspection:1|do người lập cung cấp|VanBanAI|đã ký|đã giao đủ|lập thành 02 bản/);
+  assert.ok(member(files.buffer, 'word/footer1.xml').includes(view.draft.notice));
   await blocked(view); // invalidated during PDF conversion
   await blocked(view);
   assert.equal(conversions.length, 2);
