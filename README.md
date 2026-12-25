@@ -143,6 +143,18 @@ For extra rows, use zero-based keys such as `milestones.1.title`.
 `needs_clarification` keeps the existing values; resolve changes explicitly.
 `confirm_facts` returns validated facts and their digest, **not** approval.
 
+**Bản mẫu có thể chạy / Runnable demo**: `node examples/agreement-demo.mjs`.
+Chạy từ thư mục repo, chỉ dùng dữ liệu giả. Kịch bản dùng [mẫu W19](examples/agreement.valid.json)
+để trả lời các câu còn thiếu, không gọi model. Nhập tên trường để sửa hoặc
+`XAC NHAN` để xem dự thảo. Gõ mã bản nháp để duyệt và xuất Word/PDF vào
+`.local/agreement-<revision>/`. Enter để hủy. PDF cần LibreOffice.
+
+The agreement CLI is separate from the handover web form. It uses a
+deterministic template with no generated legal clauses or inferred tax rates.
+Review covers the displayed draft, signers and a fresh revision, even if
+previous text is restored. A new generation invalidates prior approval.
+This is a synthetic demonstration, not a complete contract for signing.
+
 ### Ngày bàn giao / Handover dates
 
 Module [handover-date.ts](src/handover-date.ts) kiểm tra chuỗi ngày đúng `YYYY-MM-DD` và ngày thực sự tồn tại, gồm quy tắc năm nhuận. Không tự trim, đoán định dạng, chuyển múi giờ hoặc giới hạn ngày theo hôm nay. Quy tắc được kế thừa từ prototype `src/schema.ts` tại `c4d79c1`, nay được dùng trong bộ kiểm tra biên bản và API local bên dưới.

@@ -37,6 +37,7 @@ export function handoverLayout(unit:string, number:string, sender:string, recipi
 
 export type DraftContent = {document_type:string; mode:string; generation_kind:string;
   formal?: ReturnType<typeof handoverLayout>;
+  signers?: [string,string][];
   template_version:string; facts_digest:string; title:string; notice:string; blocks:DraftBlock[]};
 
 export function draftContentDigest(draft: DraftContent) {
@@ -46,6 +47,7 @@ export function draftContentDigest(draft: DraftContent) {
     draft.blocks.map(block=>block.kind==='table'
       ? [block.kind,block.headers,block.rows] : [block.kind,block.text])];
   const f = draft.formal;
+  if (draft.signers) content.push(JSON.stringify(draft.signers));
   const reviewed = f ? [...content, f.national, f.motto, f.number, f.signatures, f.unit, f.subject] : content;
   return createHash('sha256').update(JSON.stringify(reviewed)).digest('hex');
 }
