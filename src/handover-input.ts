@@ -6,10 +6,14 @@ import { handoverIntentSchema } from './handover-intent.ts';
 import { handoverTextSchema as text } from './handover-text.ts';
 
 // Full facts contract adapted from prototype src/schema.ts at c4d79c1.
+export function validLoanDuration(value: string) {
+  return /^0*[1-9]\d*\s+(?:giờ|ngày|tuần|tháng)$/iu.test(value.normalize('NFC'));
+}
+
 const handoverInputSchema = z.strictObject({
   document_number: text, handover_date: handoverDateSchema, place: text,
   handover_intent: handoverIntentSchema, purpose: text, responsibilities: text,
-  loan_duration: text.optional(), loan_start: text.optional(),
+  loan_duration: text.refine(validLoanDuration).optional(), loan_start: text.optional(),
   handover_time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional(),
   copies: z.number().int().positive().optional(),
   copies_delivering: z.number().int().nonnegative().optional(),

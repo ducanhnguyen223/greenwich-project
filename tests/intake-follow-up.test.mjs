@@ -34,6 +34,73 @@ const message = 'Bên giao là Công ty Mẫu, người giao Minh A, Trưởng p
 const additions = { [field]: 'Công ty Mẫu', 'delivering_party.name': 'Minh A', 'delivering_party.role': 'Trưởng phòng IT' };
 const fake = values => ({ generate: async () => JSON.stringify({ answers: values }) });
 
+test('a reporting deadline is not a loan term, even when the provider mislabels a quote', async () => {
+  const message = 'Bên nhận phải báo hỏng trong 2 ngày kể từ khi phát hiện lỗi.';
+  const previous = { ...answers, handover_intent:'temporary_loan' };
+  const quoted = { responsibilities:message, loan_duration:'2 ngày', loan_start:'khi phát hiện lỗi' };
+  for (const values of [{responsibilities:message}, quoted]) {
+    const turn = await intake({answers:previous, field:'responsibilities', message}, fake(values));
+    assert.equal(turn.answers.responsibilities, message);
+    assert.equal(turn.answers.loan_duration, undefined);
+    assert.equal(turn.answers.loan_start, undefined);
+  }
+  const prompt = 'Lập biên bản cho Công ty B mượn máy. ' + message;
+  const first = await intake({prompt}, {generate:async()=>JSON.stringify({type:'device_handover',answers:quoted})});
+  assert.equal(first.answers.loan_duration, undefined);
+  assert.equal(first.answers.loan_start, undefined);
+  const waiting = await intake({answers:{...previous,loan_duration:'7 ngày'},field:'loan_start',message},fake(quoted));
+  assert.equal(waiting.field,'loan_start');
+  assert.equal(waiting.answers.loan_start,undefined);
+  assert.equal(waiting.answers.loan_duration,'7 ngày');
+  const mixed = await intake({answers:previous,field:'responsibilities',
+    message:'Thời hạn mượn là 7 ngày. '+message},fake(quoted));
+  assert.equal(mixed.answers.loan_duration,'7 ngày');
+  assert.equal(mixed.field,'loan_start');
+  const borrower = message.replace('Bên nhận','Bên mượn');
+  const response = await intake({answers:previous,field:'responsibilities',message:borrower},
+    fake({responsibilities:borrower}));
+  assert.equal(response.answers.loan_duration,undefined);
+  const conflicting = await intake({answers:previous,field:'responsibilities',
+    message:'Thời hạn mượn là 3 ngày. Thời hạn mượn là 7 ngày.'},fake({}));
+  assert.equal(conflicting.field,'loan_duration');
+  assert.equal(conflicting.answers.loan_duration,undefined);
+});
+
+test('selling other equipment as a purpose does not transfer the laptop', async () => {
+  const prompt = 'Bàn giao cho nhân viên An một chiếc laptop để bán máy in.';
+  const turn = await intake({prompt});
+  assert.equal(turn.answers.purpose,'bán máy in');
+  assert.equal(turn.answers.handover_intent,undefined);
+  const next = await intake({answers,field:'purpose',message:'Bán máy in'},fake({purpose:'Bán máy in'}));
+  assert.equal(next.answers.handover_intent,undefined);
+});
+
+test('changing intent requires a new purpose before confirmation', async () => {
+  const previous = {...answers,handover_intent:'temporary_loan',purpose:'Mượn máy và hoàn trả sau 7 ngày.'};
+  const change = await intake({answers:previous, field:'handover_intent',answer:'ownership_transfer'});
+  assert.equal(change.answers.purpose,undefined);
+  assert.equal(change.answers['items.0.name'],'Laptop');
+  const unchanged = await intake({answers:previous,field:'handover_intent',answer:'temporary_loan'});
+  assert.equal(unchanged.answers.purpose,previous.purpose);
+});
+
+test('invalid loan durations cannot reach a draft or prompt for the start first',async()=>{
+  const facts = JSON.parse(readFileSync(new URL('../examples/handover.valid.json',import.meta.url)));
+  const handover_intent = 'temporary_loan';
+  for (const loan_duration of ['0 ngày','-7 ngày','−3 tuần','00 giờ']) {
+    const result = buildHandoverDraft({...facts,handover_intent,loan_duration,loan_start:'khi nhận máy'});
+    assert.equal(result.success,false);
+    assert.deepEqual(result.errors[0].path,['loan_duration']);
+    const turn = await intake({answers:{handover_intent}, field:'loan_duration',answer:loan_duration});
+    assert.equal(turn.field,'loan_duration');
+    const first = await intake({prompt:'Soạn biên bản cho Công ty B mượn 1 chiếc Canon R8 trong '+loan_duration+'.'});
+    assert.equal(first.field,'loan_duration');
+    const fixed = await intake({answers:first.answers,field:first.field,message:'7 ngày'});
+    assert.equal(fixed.field,'loan_start');
+    assert.equal(fixed.answers.loan_duration,'7 ngày');
+  }
+});
+
 test('ask about missing or inconsistent copies and keep the confirmed time',async()=>{
   const first=await intake({answers:{handover_time:'09:30'},field:'copies',answer:'3'});
   assert.equal(first.field,'copies_delivering');

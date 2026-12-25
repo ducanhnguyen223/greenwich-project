@@ -293,8 +293,12 @@ Try `Soạn biên bản cho Công ty B mượn 1 chiếc Canon R8 trong 7 ngày.
 The local intake asks when the seven days start. Keep the returned
 `answers` and send `field: "loan_start"` with `answer: "khi nhận máy"`.
 Loan duration and start are optional as a pair, only for temporary loans.
+Use a positive whole number followed by giờ, ngày, tuần or tháng.
+Reporting deadlines are not loan durations; state the term explicitly
+(for example, "Thời hạn mượn là 7 ngày").
 Changing a known intent requires a deliberate choice; re-enter the
-responsibilities and loan terms after changing it. No end date is inferred.
+purpose, responsibilities and applicable loan terms after changing it.
+No end date is inferred.
 Counts and serials that cannot be tied to the stated row need clarification.
 The offline recognizer covers only the documented sentence patterns.
 
