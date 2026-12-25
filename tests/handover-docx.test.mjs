@@ -21,9 +21,21 @@ function member(buffer, name) {
   } finally { rmSync(dir, {recursive:true,force:true}); }
 }
 
+function checkPrintLayout(body) {
+  assert.ok(body.indexOf('Số:') >= 0 && body.indexOf('Số:') < body.indexOf('BIÊN BẢN'), 'number belongs in the masthead');
+  assert.ok(body.indexOf('CỘNG HÒA') >= 0 && body.indexOf('CỘNG HÒA') < body.indexOf('</w:tbl>'));
+  assert.match(body, /Bàn giao thiết bị/);
+  assert.match(body, /w:pBdr/);
+  assert.doesNotMatch(body, /──/);
+  assert.match(body, /w:titlePg/);
+  assert.match(body, /w:tblHeader/);
+  assert.match(body, /w:pgMar[^>]+w:left="1701"/);
+  assert.match(body, /w:pgMar[^>]+w:right="850"/);
+}
+
 test('blank form has no case data or preset obligations', async () => {
   const body = member(await blankHandoverForm(facts()), 'word/document.xml');
-  assert.match(body, /BIÊN BẢN BÀN GIAO THIẾT BỊ/);
+  checkPrintLayout(body);
   assert.match(body, /BÊN NHẬN/);
   assert.doesNotMatch(body, /DEMO|Laptop|bảo hành|sở hữu|Người giao giả/);
 });
@@ -39,7 +51,8 @@ test('only the current acknowledged AI snapshot reaches both formats', async () 
     if (conversions.length === 2) session.invalidate();
     return Buffer.from('%PDF-test');
   });
-  const view = await session.generate(facts(), request().facts_digest);
+  const input = {...facts(),responsibilities:'Đối chiếu số sê-ri.\nKiểm tra phụ kiện.'};
+  const view = await session.generate(input, request(input).facts_digest);
   const blocked = async value => assert.equal((await session.exportFiles(value)).code, 'review_required');
   await blocked(view);
   assert.equal(session.acknowledge(view), true);
@@ -52,8 +65,14 @@ test('only the current acknowledged AI snapshot reaches both formats', async () 
   assert.equal(files.pdf.toString(), '%PDF-test');
   assert.equal(files.draft_digest, view.draft.draft_digest);
   const body = member(files.buffer, 'word/document.xml');
+  checkPrintLayout(body);
+  assert.match(body, /w:firstLine="567"/);
+  assert.match(body, /w:jc w:val="both"/);
+  assert.match(body, /Đối chiếu số sê-ri\.<\/w:t>.*?<\/w:p><w:p>.*?Kiểm tra phụ kiện\./s);
+  assert.doesNotMatch(body, /<w:br\s*\/>/);
+  assert.ok(body.indexOf('ĐƠN VỊ MẪU') >= 0 && body.indexOf('ĐƠN VỊ MẪU') < body.indexOf('Số:'));
   for (const phrase of ['CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM','Độc lập - Tự do - Hạnh phúc',
-    'BIÊN BẢN BÀN GIAO THIẾT BỊ','Số: DEMO-01','ngày 08 tháng 12 năm 2026, tại Phòng mẫu',
+    'BIÊN BẢN','Số: DEMO-01','ngày 08 tháng 12 năm 2026, tại Phòng mẫu',
     'Mã tài sản','TB-01','Laptop mẫu','Tốt','không cấu thành cam kết bảo hành.',
     'BÊN GIAO','BÊN NHẬN','(Ký, ghi rõ họ tên)']) assert.ok(body.includes(phrase), phrase);
   assert.equal(body.split('Laptop mẫu').length, 2);
