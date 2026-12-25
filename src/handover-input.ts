@@ -14,6 +14,8 @@ const handoverInputSchema = z.strictObject({
 });
 
 const messages = {
+  ownership_conflict: 'Nội dung về quyền sở hữu khác với hình thức bàn giao. Hai bên có chuyển quyền sở hữu không?',
+  warranty_conflict: 'Ghi nhận tình trạng và cam kết bảo hành đang bị gộp. Hai bên thỏa thuận bảo hành riêng như thế nào?',
   required: 'Cần cung cấp thông tin này.',
   invalid_type: 'Kiểu dữ liệu không phù hợp.',
   invalid_value: 'Giá trị không nằm trong các lựa chọn hợp lệ.',
@@ -33,7 +35,25 @@ export type HandoverInputError = {
 
 export function validateHandoverInput(input: unknown) {
   const result = handoverInputSchema.safeParse(input);
-  if (result.success) return { success: true as const, data: result.data };
+  if (result.success) {
+    const facts = result.data;
+    // Only flag explicit conflicts with the selected scope, never infer new terms.
+    for (const field of ['purpose','responsibilities'] as const) {
+      const clauses = facts[field].normalize('NFC').toLowerCase().split(/[.!?;,\r\n]+/u);
+      for (const clause of clauses) {
+        const s = clause.replace(/\s+/gu, ' ').trim();
+        for (const transfer of s.matchAll(/(?:^| )chuyển (?:giao )?quyền sở hữu/gu)) {
+          const denied = /(?:^| )(?:không|chưa)(?: được| có| thực hiện| ghi nhận| thể hiện| làm phát sinh| việc)*$/u.test(s.slice(0, transfer.index));
+          if (denied === (facts.handover_intent === 'ownership_transfer'))
+            return {success:false as const, errors:[{code:'ownership_conflict' as const, path:[field], message:messages.ownership_conflict}]};
+        }
+        if (facts.handover_intent === 'internal_use' &&
+            /ghi nhận tình trạng.* (?:là|cấu thành) cam kết bảo hành/u.test(s) && !s.includes('không '))
+          return {success:false as const, errors:[{code:'warranty_conflict' as const, path:[field], message:messages.warranty_conflict}]};
+      }
+    }
+    return { success: true as const, data: facts };
+  }
   const errors = result.error.issues.flatMap<HandoverInputError>(issue => {
     const path = issue.path.map(key => typeof key === 'number' ? key : String(key));
     if (issue.code === 'unrecognized_keys') {

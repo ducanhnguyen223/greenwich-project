@@ -14,10 +14,17 @@ function canonical(text: string) {
 // Limited Vietnamese handover equivalences. Preserve negation, modifiers and exceptions.
 function comparisonKey(text: string) {
   return canonical(text)
+    .replace(/không cấu thành cam kết bảo hành$/u, 'không phải là cam kết bảo hành')
     .replace(/^(giao|cấp|bàn giao) (.+?) để (?:sử dụng trong|phục vụ) /u, '$2 phục vụ ')
     .replace(/ (?:được cấp|được giao) (?:để )?phục vụ /gu, ' phục vụ ')
     .replace(/ (?:việc giao nhận )?không (?:làm thay đổi chủ|chuyển giao quyền) sở hữu$/u,
       ' không chuyển quyền sở hữu');
+}
+
+function overlaps(text: string, references: string[]) {
+  // Keep a candidate with an added exception intact: it is not the original claim.
+  const known = new Set(references.map(comparisonKey));
+  return [text, ...text.split(/[.!?;\r\n]+/u)].some(part => known.has(comparisonKey(part)));
 }
 
 // Controlled Vietnamese for inspection: only the wording varies, never the disclaimer.
@@ -67,9 +74,8 @@ export async function previewInspection(input: unknown, confirmedDigest: string,
     ? 'không cấu thành cam kết bảo hành.' : 'không phải là cam kết bảo hành.';
   const inspectionNote = 'Việc ghi nhận tình trạng khi kiểm tra ' + disclaimer;
   const scope = 'Biên bản này không ghi nhận việc chuyển quyền sở hữu thiết bị.';
-  const notes = [paragraph, evidence.quote, inspectionNote, scope].map(comparisonKey);
-  if ([facts.purpose, facts.responsibilities].some(value =>
-    value.split(/\r\n?|\n/).some(line => notes.includes(comparisonKey(line)))))
+  const notes = [paragraph, evidence.quote, inspectionNote, scope];
+  if ([facts.purpose, facts.responsibilities].some(value => overlaps(value, notes)))
     return { status: 'blocked' as const };
   const blocks: DraftBlock[] = [
     {kind:'paragraph', text:`Hôm nay, ngày ${day} tháng ${month} năm ${year}, tại ${facts.place}, chúng tôi gồm:`},
@@ -147,7 +153,7 @@ export async function reviewSupplement(input: unknown, topic: string, provider: 
     return { status: 'blocked' as const, reason: 'reference' };
   }
   for (const field of ['purpose', 'responsibilities'] as const) {
-    if (comparisonKey(facts[field]) === comparisonKey(clause.text)) {
+    if (overlaps(facts[field], [clause.text])) {
       return { status: 'blocked' as const, reason: 'duplicate', field };
     }
   }
