@@ -22,8 +22,12 @@ function terms(text: string): string[] {
 
 export function retrieveFixture(intent: Intent, query: string) {
   const wanted = terms(query);
+  // "Hoãn trả" (defer) and "hoàn trả" (return) collapse to the same search key.
+  // Require an explicit return, not an unaccented guess, even for a single hit.
+  const words: string[] = query.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   // A generic overlap such as "thiết bị" must never select a different topic.
-  const ranked = passages.filter(p => p.intent === intent).map(p => {
+  const ranked = passages.filter(p => p.intent === intent &&
+    (p.source !== 'return' || words.includes('hoàn'))).map(p => {
     const topic = terms(p.topic);
     return { ...p, topic };
   }).filter(p => p.topic.every(word => wanted.includes(word)))

@@ -16,6 +16,40 @@ const line = 'Tại thời điểm kiểm tra, tình trạng của {device} đư
 const inspect = (text, evidence = 'inspection:1') => fake({clauses:[{...clause, text, evidence}]});
 const base = buildHandoverDraft(facts).draft;
 
+test('a postponement is not a return, even with decomposed accents', async () => {
+  const never = { generate: async () => assert.fail('wrong topic reached provider') };
+  for (const q of ['hoãn trả thiết bị', 'HOÃN TRẢ THIẾT BỊ'.normalize('NFD'), 'hoan tra thiet bi']) {
+    assert.equal((await reviewSupplement({...facts,handover_intent:'temporary_loan'},q,never)).status,'no_evidence');
+  }
+});
+
+test('conflicting scope or warranty requires clarification before drafting', async () => {
+  const never = {generate: async () => assert.fail('unresolved facts')};
+  for (const [handover_intent, responsibilities] of [
+    ['internal_use','Biên bản này ghi nhận việc chuyển quyền sở hữu thiết bị.'],
+    ['temporary_loan','Đã kiểm tra. Bên giao chuyển giao quyền sở hữu cho bên nhận.'],
+    ['ownership_transfer','Không chuyển quyền sở hữu.'],
+    ['internal_use','Việc ghi nhận tình trạng khi kiểm tra là cam kết bảo hành.']
+  ]) {
+    const input = {...facts, handover_intent, responsibilities};
+    const result = buildHandoverDraft(input);
+    assert.equal(result.success, false);
+    assert.deepEqual(result.errors[0].path, ['responsibilities']);
+    assert.equal((await previewInspection(input, base.facts_digest, never)).status,'needs_input');
+  }
+  for (const purpose of ['Không chuyển quyền sở hữu.', 'Giao để sử dụng, không chuyển quyền sở hữu.', 'Bảo hành theo hợp đồng riêng.'])
+    assert.ok(buildHandoverDraft({...facts, purpose}).success);
+});
+
+test('duplicate checks cover sentences, lines and equivalent disclaimers', async () => {
+  for (const sep of ['. ','; ','\n']) {
+    const prefix = 'Kiểm tra phụ kiện' + sep;
+    const input = {...facts, responsibilities:prefix+'Việc ghi nhận tình trạng khi kiểm tra không cấu thành cam kết bảo hành.'};
+    assert.equal((await previewInspection(input, buildHandoverDraft(input).draft.facts_digest, inspect(line))).status,'blocked');
+    assert.equal((await check(quote, {...facts,purpose:prefix+quote})).reason,'duplicate');
+  }
+});
+
 test('acknowledgement binds the displayed draft, source and revision, not just its digest', async () => {
   const session = createInspectionReview(inspect(line));
   const first = await session.generate(facts, base.facts_digest);
