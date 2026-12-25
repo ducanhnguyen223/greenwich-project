@@ -70,10 +70,20 @@ test('inspection preview fills local facts once and cannot use the template expo
   const changed = structuredClone(result.draft);
   changed.formal.signatures[0][2] = 'Khác';
   assert.notEqual(result.draft.draft_digest, draftContentDigest(changed));
+  for (const key of ['unit','subject']) {
+    const other = structuredClone(result.draft);
+    other.formal[key] = 'Khác';
+    assert.notEqual(result.draft.draft_digest, draftContentDigest(other));
+  }
   assert.equal(result.draft.draft_digest, draftContentDigest(result.draft));
   assert.notEqual(result.draft.draft_digest, base.draft_digest);
   assert.equal(validateHandoverSnapshot({ facts, facts_digest: base.facts_digest,
     template_version: base.template_version, draft_digest: result.draft.draft_digest }).status, 409);
+});
+
+test('rejects a duplicate print note inside multiline responsibilities', async () => {
+  const input = {...facts, responsibilities:'Kiểm tra phụ kiện.\nViệc ghi nhận tình trạng khi kiểm tra không phải là cam kết bảo hành.'};
+  assert.equal((await previewInspection(input, buildHandoverDraft(input).draft.facts_digest, inspect(line))).status, 'blocked');
 });
 
 test('no paid call for stale facts, missing source or a list outside the preview scope', async () => {

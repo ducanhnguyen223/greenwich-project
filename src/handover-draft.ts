@@ -6,8 +6,18 @@ import { validateHandoverInput } from './handover-input.ts';
 export type DraftBlock = { kind: 'heading' | 'paragraph'; text: string }
   | { kind: 'table'; headers: string[]; rows: string[][] };
 
+export const equipmentColumns = ['STT','Tên thiết bị','Mã tài sản','Số sê-ri','ĐVT','SL','Tình trạng'] as const;
+
+export function handoverLayout(unit:string, number:string, sender:string, recipient:string) {
+  return {
+    unit, number:'Số: ' + number, subject:'Bàn giao thiết bị',
+    national:'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', motto:'Độc lập - Tự do - Hạnh phúc',
+    signatures:[['BÊN GIAO','(Ký, ghi rõ họ tên)',sender],['BÊN NHẬN','(Ký, ghi rõ họ tên)',recipient]]
+  };
+}
+
 export type DraftContent = {document_type:string; mode:string; generation_kind:string;
-  formal?: {national:string; motto:string; number:string; signatures:string[][]};
+  formal?: ReturnType<typeof handoverLayout>;
   template_version:string; facts_digest:string; title:string; notice:string; blocks:DraftBlock[]};
 
 export function draftContentDigest(draft: DraftContent) {
@@ -17,7 +27,7 @@ export function draftContentDigest(draft: DraftContent) {
     draft.blocks.map(block=>block.kind==='table'
       ? [block.kind,block.headers,block.rows] : [block.kind,block.text])];
   const f = draft.formal;
-  const reviewed = f ? [...content, f.national, f.motto, f.number, f.signatures] : content;
+  const reviewed = f ? [...content, f.national, f.motto, f.number, f.signatures, f.unit, f.subject] : content;
   return createHash('sha256').update(JSON.stringify(reviewed)).digest('hex');
 }
 
