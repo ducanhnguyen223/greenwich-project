@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildHandoverDraft } from '../src/handover-draft.ts';
-import { buildHandoverDocx, createInspectionExport, blankHandoverForm } from '../src/handover-docx.ts';
+import { buildHandoverDocx, createInspectionExport, blankHandoverForm, createAgreementExport } from '../src/handover-docx.ts';
+import { intake } from '../src/ai/intake.ts';
+import {draftContentDigest} from '../src/handover-draft.ts';
 
 const facts = () => JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
 const request = (input=facts()) => {
@@ -32,6 +34,53 @@ function checkPrintLayout(body) {
   assert.match(body, /w:pgMar[^>]+w:left="1701"/);
   assert.match(body, /w:pgMar[^>]+w:right="850"/);
 }
+
+test('agreement intake, confirmation, revision and both exports stay bound to the same facts',async()=>{
+  const sample = JSON.parse(readFileSync(new URL('../examples/agreement.valid.json',import.meta.url)));
+  let turn=await intake({prompt:'Soạn hợp đồng dịch vụ phần mềm. Phí 30 triệu đồng.'});
+  const answers={...turn.answers,'milestones.1.id':'M2','payment_schedule.1.after_milestone':'M2'};
+  // Name the two extra rows explicitly; the validator asks for the remaining cells.
+  for (let i=0;i<40 && turn.status==='needs_input';i++) {
+    const answer=turn.field.split('.').reduce((obj,k)=>obj[k],sample);
+    assert.notEqual(answer,undefined,turn.field);
+    turn=await intake({document_type:turn.document_type,answers:i?turn.answers:answers,field:turn.field,answer:String(answer)});
+  }
+  assert.equal(turn.status,'confirm_facts');
+  assert.deepEqual(turn.facts,sample);
+  let calls=0;
+  const session=createAgreementExport(async buffer=>{
+    calls++;
+    const xml=member(buffer,'word/document.xml');
+    for(const text of ['HỢP ĐỒNG DỊCH VỤ PHẦN MỀM','30.000.000 VND','Đã bao gồm thuế',
+      '10.000.000','20.000.000','Sau mốc M2','25/03/2027','31/03/2027',sample.scope,
+      sample.provider.legal_name,sample.customer.legal_name,sample.acceptance_criteria])
+      assert.ok(xml.includes(text),text);
+    assert.doesNotMatch(xml,/BIÊN BẢN|BÊN GIAO|bảo hành|10%/);
+    return Buffer.from('%PDF-test');
+  });
+  const preview=await session.generate(turn.facts,turn.facts_digest);
+  assert.equal(preview.status,'review_required');
+  assert.equal((await session.exportFiles(preview)).code,'review_required');
+  for (const change of [p=>p.draft.signers[1][1]='Sai tên',p=>p.draft.blocks.at(-1).rows[0][1]='1']) {
+    const edited=structuredClone(preview);
+    change(edited);
+    assert.notEqual(draftContentDigest(edited.draft),preview.draft.draft_digest);
+    assert.equal(session.acknowledge(edited),false);
+  }
+  assert.equal(session.acknowledge(preview),true);
+  const files=await session.exportFiles(preview);
+  assert.equal(files.draft_digest,preview.draft.draft_digest);
+  assert.equal(files.pdf.toString(),'%PDF-test');
+  const changed={...sample,scope:'Thay đổi phạm vi'};
+  assert.equal((await session.generate(changed,turn.facts_digest)).status,'needs_confirmation');
+  assert.equal((await session.exportFiles(preview)).code,'review_required');
+  const restored=await session.generate(sample,turn.facts_digest);
+  assert.notEqual(restored.revision,preview.revision);
+  assert.equal(session.acknowledge(preview),false);
+  assert.equal((await session.exportFiles(restored)).code,'review_required');
+  assert.equal((await session.generate(facts(),turn.facts_digest)).status,'needs_input');
+  assert.equal(calls,1);
+});
 
 test('blank form has no case data or preset obligations', async () => {
   const body = member(await blankHandoverForm(facts()), 'word/document.xml');

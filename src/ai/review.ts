@@ -5,6 +5,7 @@ import { validateHandoverInput } from '../handover-input.ts';
 import { parseCandidate, prepareHandover } from './candidate.ts';
 import { retrieveFixture } from './evidence.ts';
 import type { AiProvider } from './provider.ts';
+import type { previewAgreement } from '../agreement-draft.ts';
 
 // Adapted from prototype validateAIDraft at c4d79c1. Never normalize the displayed text.
 function canonical(text: string) {
@@ -107,7 +108,12 @@ export async function previewInspection(input: unknown, confirmedDigest: string,
 
 // One in-memory session per document. Even restoring identical text starts a new review.
 export function createInspectionReview(provider: AiProvider) {
-  type Preview = Extract<Awaited<ReturnType<typeof previewInspection>>, {status: 'review_required'}>;
+  return createDraftReview((facts,digest)=>previewInspection(facts,digest,provider));
+}
+
+type Result = Awaited<ReturnType<typeof previewInspection>> | ReturnType<typeof previewAgreement>;
+export function createDraftReview(preview:(facts:unknown,digest:string)=>Result|Promise<Result>) {
+  type Preview = Extract<Result, {status: 'review_required'}>;
   let revision = '';
   let pending: (Preview & {revision: string}) | undefined;
   let acknowledged = false;
@@ -122,7 +128,7 @@ export function createInspectionReview(provider: AiProvider) {
     async generate(input: unknown, confirmedDigest: string) {
       invalidate();
       const requested = revision;
-      const result = await previewInspection(input, confirmedDigest, provider);
+      const result = await preview(input, confirmedDigest);
       if (requested !== revision) return { status: 'superseded' as const };
       if (result.status !== 'review_required') return result;
       pending = { ...result, revision };
