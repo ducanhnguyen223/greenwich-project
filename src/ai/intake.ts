@@ -6,6 +6,7 @@ import { ProviderError, type AiProvider } from './provider.ts';
 import { checkMembers } from './candidate.ts';
 import { maxHandoverItems } from '../handover-items.ts';
 import { handoverDateSchema } from '../handover-date.ts';
+import { agreementIntake } from './agreement-intake.ts';
 
 const columns = {
   name: 'tên thiết bị', quantity: 'số lượng (số nguyên)', unit: 'đơn vị tính',
@@ -224,6 +225,13 @@ function comparable(field: string, value: string) {
 
 export async function intake(body: unknown, provider?: AiProvider) {
   const initial = start.safeParse(body);
+  if (initial.success && /hợp đồng dịch vụ phần mềm/iu.test(initial.data.prompt.normalize('NFC'))) {
+    if (/không (?:phải|cần)|biên bản bàn giao|hợp đồng thuê/iu.test(initial.data.prompt.normalize('NFC')))
+      return {status:'unknown'};
+    return agreementIntake(initial.data, provider);
+  }
+  if (body && typeof body === 'object' && 'document_type' in body &&
+      body.document_type === 'software_services_agreement') return agreementIntake(body,provider);
   const next = reply.safeParse(body);
   const invalid = { status: 'invalid_input' };
   let answers: z.infer<typeof partial>;

@@ -51,7 +51,7 @@ Repo public hiện có catalog, bộ kiểm tra dữ kiện biên bản bằng T
 
 Danh sách thiết bị từ chối mã tài sản trùng sau khi chuẩn hóa Unicode NFC, khoảng trắng đầu/cuối và hoa/thường; lỗi chỉ đúng trường `asset_id` của mỗi dòng lặp sau lần đầu. Giá trị đầu ra vẫn giữ cách viết/biểu diễn Unicode người dùng nhập, ngoài bước trim đã có; không bỏ dấu hay khoảng trắng bên trong mã. Hai thiết bị cùng tên nhưng mã khác nhau vẫn được chấp nhận.
 
-Giao diện HTML/CSS/JavaScript tại `/` nhập, kiểm tra, xác nhận và dựng biên bản bàn giao theo mẫu, hỗ trợ tải Word/PDF sau khi duyệt. Hợp đồng dịch vụ phần mềm mới có API kiểm tra dữ kiện, chưa nối hội thoại hay xuất tệp.
+Giao diện HTML/CSS/JavaScript tại `/` nhập, kiểm tra, xác nhận và dựng biên bản bàn giao theo mẫu, hỗ trợ tải Word/PDF sau khi duyệt. Hợp đồng dịch vụ phần mềm có API hội thoại và kiểm tra dữ kiện riêng, chưa dùng giao diện bàn giao.
 
 ## English
 
@@ -98,7 +98,7 @@ This public repository includes a document-type catalog, TypeScript/Zod handover
 
 Equipment validation rejects duplicate asset IDs using NFC normalization, edge trimming, and case-insensitive comparison. Errors identify the `asset_id` field of every later occurrence. Output IDs retain their case and Unicode representation apart from existing edge trimming; accents and internal whitespace are not removed. Matching equipment descriptions with different IDs remain valid.
 
-The handover form supports review and DOCX/PDF downloads. PDF conversion requires local LibreOffice. Software service agreements are validation-only; the catalog entry does not enable chat, drafting or exports for that type.
+The handover form supports review and DOCX/PDF downloads. PDF conversion requires local LibreOffice. Software service agreements support intake and validation through the API, not the handover form.
 
 ### Kiểm tra local / Local checks
 
@@ -125,6 +125,23 @@ The [validator](src/agreement-input.ts) adapts company fields and fixed VND fees
 - Two distinct company identifiers, service scope, deliverables, acceptance criteria and payment method. Dates are real `YYYY-MM-DD` values.
 - Explicit fee and 1–30 payments in whole VND, each positive and at most 10¹². The payment sum must match the fee on the same VAT basis: `included`, `excluded` or `not_applicable`. No rate is inferred or verified.
 - 1–30 uniquely identified milestones within the inclusive contract period. Payments may be advances or due after the service ends. None can precede the effective date. If `after_milestone` is supplied, that milestone must exist and payment cannot be due earlier than its planned date. This checks dates, not actual completion.
+
+**Hội thoại / Intake.** POST `/api/intake` with
+`{"prompt":"Soạn hợp đồng dịch vụ phần mềm, phí 30 triệu đồng."}`.
+For each missing fact, send back `document_type`, `answers`, `field` and either
+`answer` (explicit single-field choice) or `message` (propose a change).
+For example, the first offline reply can use:
+
+```json
+{"document_type":"software_services_agreement","answers":{"fee.amount":"30000000","fee.currency":"VND"},"field":"provider.legal_name","answer":"Công ty Mẫu Sao"}
+```
+
+Offline mode recognizes a narrow labelled fee and direct replies. The optional
+server-injected provider can extract multiple verbatim values. It receives only
+the current message and requested key. Check all roles, amounts and omissions.
+For extra rows, use zero-based keys such as `milestones.1.title`.
+`needs_clarification` keeps the existing values; resolve changes explicitly.
+`confirm_facts` returns validated facts and their digest, **not** approval.
 
 ### Ngày bàn giao / Handover dates
 
