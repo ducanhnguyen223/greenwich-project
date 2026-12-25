@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { handoverTextSchema as text } from '../handover-text.ts';
-import { handoverIntentLabels } from '../handover-intent.ts';
+import { handoverIntentLabels, handoverIntentSchema } from '../handover-intent.ts';
 import { validateHandoverInput } from '../handover-input.ts';
 import { ProviderError, type AiProvider } from './provider.ts';
 import { checkMembers } from './candidate.ts';
@@ -25,6 +25,8 @@ const labels: Record<string, string> = {
   handover_date: 'ngày bàn giao (YYYY-MM-DD)',
   place: 'địa điểm bàn giao',
   handover_intent: 'hình thức bàn giao',
+  loan_duration: 'thời hạn mượn',
+  loan_start: 'mốc bắt đầu tính thời hạn mượn',
   purpose: 'mục đích sử dụng',
   responsibilities: 'trách nhiệm do hai bên cung cấp',
 };
@@ -49,6 +51,15 @@ function rowCount(answers: z.infer<typeof partial>) {
 function offline(prompt: string) {
   prompt = prompt.normalize('NFC');
   if (/hợp đồng|đơn xin/iu.test(prompt)) return { type: 'unsupported', answers: {} };
+  const loan = /cho (công ty [^,.;\n]+?) mượn (một|\d+) chiếc ([^,.;\n]+?)(?: để ([^,.;\n]+?))? trong \d+ (?:ngày|tuần|tháng|giờ)/iu.exec(prompt);
+  if (loan && /biên bản|bàn giao/iu.test(prompt) && explicitIntent(prompt) === 'temporary_loan') {
+    if (/\s(?:và|cùng|kèm|chiếc|\+)\s/iu.test(loan[3]) || /chiếc/iu.test(prompt.slice(loan.index+loan[0].length)))
+      return {type:'multiple_items',answers:{}};
+    return {type:'device_handover',answers:{
+      'receiving_party.organization':loan[1], 'items.0.quantity':loan[2],
+      'items.0.unit':'chiếc', 'items.0.name':loan[3], ...(loan[4] ? {purpose:loan[4]} : {})
+    }};
+  }
   const match = /(?:cấp|giao) cho nhân viên ([^,.;\n]+?) (một|[0-9]+) chiếc ([^,.;\n]+?) để ([^,.;\n]+)/iu.exec(prompt);
   if (!match || !/bàn giao/iu.test(prompt) || /không|chưa/iu.test(prompt)) return { type: 'unknown', answers: {} };
   if (/\s(?:và|cùng|kèm|chiếc|\+)\s/iu.test(match[3]) ||
@@ -149,6 +160,38 @@ async function extractReply(message: string, field: string, provider: AiProvider
   } catch { throw new ProviderError('invalid_response'); }
 }
 
+function explicitIntent(message: string) {
+  const s = message.normalize('NFC').toLowerCase();
+  if (/không|chưa|hoặc| hay |\?|nếu /u.test(s)) return;
+  const choices = [
+    /(?:^|\s)(?:bán(?: luôn)? (?:máy|thiết bị|cho)|chuyển (?:giao )?quyền sở hữu)(?:\s|[.,!]|$)/u.test(s) && 'ownership_transfer',
+    /cho (?:[^,.;]{1,60} )?mượn(?:\s|[.,!]|$)/u.test(s) && 'temporary_loan',
+    /(?:sử dụng|cấp phát) nội bộ/u.test(s) && 'internal_use'
+  ].filter(Boolean);
+  return choices.length === 1 && choices[0] ? choices[0] : undefined;
+}
+
+function quantity(value: string) {
+  return /^một$/iu.test(value.normalize('NFC')) ? 1 : /^\d+$/.test(value) ? Number(value) : value;
+}
+
+function loanTerms(message: string, intent?: string) {
+  if (intent !== 'temporary_loan') return {};
+  const matches = [...message.normalize('NFC').matchAll(/(?:trong|thời hạn(?: là)?)\s+([1-9]\d* (?:ngày|tuần|tháng|giờ))(?!\p{L})/giu)];
+  if (matches.length !== 1) return {};
+  const start = message.normalize('NFC').slice(matches[0].index + matches[0][0].length)
+    .match(/^\s+(?:kể |tính )?từ ([^,.;\n]+)/iu)?.[1];
+  return {loan_duration:matches[0][1], ...(start ? {loan_start:start} : {})};
+}
+
+function comparable(field: string, value: string) {
+  if (field === 'handover_date' && !handoverDateSchema.safeParse(value).success) return;
+  if (field === 'handover_intent' && !handoverIntentSchema.safeParse(value).success) return;
+  if (!field.endsWith('.quantity')) return value.normalize('NFC');
+  const n = quantity(value);
+  if (typeof n === 'number' && n >= 1 && n <= 100000) return n;
+}
+
 export async function intake(body: unknown, provider?: AiProvider) {
   const initial = start.safeParse(body);
   const next = reply.safeParse(body);
@@ -157,48 +200,81 @@ export async function intake(body: unknown, provider?: AiProvider) {
   if (initial.success) {
     const { prompt } = initial.data;
     const result = provider ? await extract(prompt, provider) : offline(prompt);
-    if ('ask' in result && result.ask) return {
-      status:'needs_input', document_type:'device_handover', answers:result.answers, field:result.ask,
-      question:'Mình chưa xác định chắc '+labels[result.ask]+'. Bạn xác nhận giúp mình nhé?'
-    };
     const rows = result.type === 'multiple_items' && Object.keys(result.answers).length > 0;
     if (result.type !== 'device_handover' && !rows) return { status: result.type };
     const parsed = partial.safeParse(result.answers);
     if (!parsed.success) return invalid;
     answers = parsed.data;
+    const intent = explicitIntent(prompt);
+    if (intent) answers.handover_intent = intent;
+    Object.assign(answers, loanTerms(prompt,intent));
+    if ('ask' in result && result.ask) return {
+      status:'needs_input', document_type:'device_handover', answers, field:result.ask,
+      question:'Mình chưa xác định chắc '+labels[result.ask]+'. Bạn xác nhận giúp mình nhé?'
+    };
   } else if (next.success) {
     answers = { ...next.data.answers, [next.data.field]: next.data.answer };
+    const old = next.data.answers.handover_intent;
+    if (next.data.field === 'handover_intent' && old && old !== next.data.answer &&
+        handoverIntentSchema.safeParse(next.data.answer).success) {
+      delete answers.responsibilities;
+      delete answers.loan_duration;
+      delete answers.loan_start;
+    }
   } else {
     const parsed = followUp.safeParse(body);
     if (!parsed.success) return invalid;
     const { answers: previous, field, message } = parsed.data;
     const rows = rowCount(previous);
     if (!rows || (field.startsWith('items.') && Number(field.split('.')[1]) >= rows)) return invalid;
-    if (!provider) return { status: 'provider_required', answers: previous, field };
-    const changes = await extractReply(message, field, provider);
+    const intent = explicitIntent(message);
+    const start = field === 'loan_start' && previous.loan_duration &&
+      /^(?:khi|ngày|lúc|thời điểm) [^,;?\n]+$/iu.test(message);
+    if (!provider && !intent && !start) return { status: 'provider_required', answers: previous, field };
+    const changes: z.infer<typeof partial> = provider ? await extractReply(message, field, provider) : {};
+    if (start && !provider) changes.loan_start = message;
+    if (intent) changes.handover_intent = intent;
+    Object.assign(changes, loanTerms(message,intent || previous.handover_intent));
     if (field.endsWith('.quantity') && changes[field]) {
       const count = message.match(/^(?:(?:số lượng|là)\s*:?\s*)?(một|\d+)(?:\s+(?:chiếc|cái|bộ|máy))?[.!]?$/iu)?.[1];
       if (count !== changes[field]) return {status:'needs_input',answers:previous,field,
         question:'Bạn cho biết riêng '+labels[field]+'?'};
     }
-    const conflicts = fields.filter(k => previous[k] && changes[k] && previous[k] !== changes[k]);
+    const conflicts: string[] = [];
+    let invalidField;
+    for (const [key,value] of Object.entries(changes)) {
+      if (!value) continue;
+      const update = comparable(key,value);
+      if (update === undefined) {
+        invalidField ??= key;
+        delete changes[key];
+      } else if (previous[key]) {
+        const prior = comparable(key,previous[key]);
+        if (prior === update) delete changes[key];
+        else if (prior !== undefined) conflicts.push(key);
+      }
+    }
     if (conflicts.length) {
       const key = conflicts[0];
       return {
         status: 'needs_clarification', field: key, answers: previous, proposed: changes,
-        conflicts, question: 'Bạn muốn giữ hay thay đổi ' + labels[key] + '?'
+        conflicts, question: key === 'handover_intent'
+          ? 'Bạn muốn đổi hình thức bàn giao? Nếu đổi, cần xác nhận lại trách nhiệm của hai bên.'
+          : 'Bạn muốn giữ hay thay đổi ' + labels[key] + '?'
       };
     }
     answers = { ...previous, ...changes };
-    if (changes.handover_date && !handoverDateSchema.safeParse(changes.handover_date).success) {
-      delete answers.handover_date;
-      return { status: 'needs_input', field: 'handover_date', answers,
-        question: 'Bạn cho biết ngày bàn giao cụ thể (YYYY-MM-DD)?' };
+    if (invalidField) {
+      return { status: 'needs_input', field: invalidField, answers,
+        question: 'Bạn kiểm tra lại '+labels[invalidField]+' giúp mình nhé?' };
     }
   }
 
   const count = rowCount(answers);
   if (!count) return invalid;
+  if (answers.handover_intent === 'temporary_loan' && answers.loan_duration && !answers.loan_start)
+    return {status:'needs_input', document_type:'device_handover', answers, field:'loan_start',
+      question:'Thời hạn mượn '+answers.loan_duration+' tính từ khi nhận thiết bị hay từ mốc nào khác?'};
   const facts = { delivering_party: {}, receiving_party: {}, items: Array.from({ length: count }, () => ({})) };
   for (const field of fields) {
     const value = answers[field];
@@ -206,8 +282,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
     const path = field.split('.');
     const target = path.length === 1 ? facts : path[0] === 'items' ? facts.items[Number(path[1])]
       : path[0] === 'receiving_party' ? facts.receiving_party : facts.delivering_party;
-    const quantity = /^một$/iu.test(value) ? 1 : /^\d+$/.test(value) ? Number(value) : value;
-    Object.assign(target, { [path.at(-1)!]: field.endsWith('.quantity') ? quantity : value });
+    Object.assign(target, { [path.at(-1)!]: field.endsWith('.quantity') ? quantity(value) : value });
   }
   const result = validateHandoverInput(facts);
   const document_type = 'device_handover';
@@ -215,7 +290,11 @@ export async function intake(body: unknown, provider?: AiProvider) {
   for (const field of fields) {
     const issue = result.errors.find(error => error.path.join('.') === field);
     if (issue) return {
-      status: 'needs_input', document_type, answers, field, question: 'Bạn cho biết ' + labels[field] + '?',
+      status: 'needs_input', document_type, answers, field,
+      question: issue.code.endsWith('_conflict') ? issue.message :
+        field === 'responsibilities' && answers.handover_intent === 'temporary_loan'
+          ? 'Hai bên thỏa thuận thế nào về hoàn trả, bảo quản và xử lý khi mất hoặc hỏng? Chỉ ghi nội dung đã thống nhất.'
+          : 'Bạn cho biết ' + labels[field] + '?',
       error: issue.code === 'required' ? undefined : issue.message,
       options: field === 'handover_intent' ? handoverIntentLabels : undefined
     };
