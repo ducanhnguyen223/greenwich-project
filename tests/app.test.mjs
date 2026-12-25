@@ -47,6 +47,24 @@ test('accepts real JSON facts over HTTP and returns trimmed validated data', asy
   assert.deepEqual(body.data, { ...input, place: 'Phòng mẫu' });
 });
 
+test('agreement validation is local, does not infer VAT and cannot validate handovers', async () => {
+  const input = JSON.parse(readFileSync(new URL('../examples/agreement.valid.json', import.meta.url)));
+  const validate = (data, headers={}) => fetch(base + '/api/agreements/validate', {
+    method:'POST', headers:{'Content-Type':'application/json', ...headers}, body:JSON.stringify(data),
+  });
+  const ok = await validate(input);
+  assert.equal(ok.status,200);
+  assert.deepEqual(await ok.json(),{success:true,data:input});
+  delete input.fee.vat_treatment;
+  const missing = await failure(await validate(input),422,'required');
+  assert.deepEqual(missing.errors[0].path,['fee','vat_treatment']);
+  assert.match(missing.errors[0].message,/thuế/);
+  assert.equal((await validate(facts())).status,422);
+  assert.equal((await post(JSON.stringify(input))).status,422);
+  await failure(await validate(input,{'Content-Type':'text/plain'}),415,'unsupported_media_type');
+  await failure(await validate(input,{Origin:'https://example.invalid'}),403,'forbidden_origin');
+});
+
 test('returns 422 field feedback for missing facts and does not create defaults', async () => {
   const data = await failure(await post('{}'), 422, 'required');
   assert(data.errors.some(e => e.path.join('.') === 'handover_intent'));

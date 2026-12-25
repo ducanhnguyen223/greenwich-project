@@ -51,7 +51,7 @@ Repo public hiện có catalog, bộ kiểm tra dữ kiện biên bản bằng T
 
 Danh sách thiết bị từ chối mã tài sản trùng sau khi chuẩn hóa Unicode NFC, khoảng trắng đầu/cuối và hoa/thường; lỗi chỉ đúng trường `asset_id` của mỗi dòng lặp sau lần đầu. Giá trị đầu ra vẫn giữ cách viết/biểu diễn Unicode người dùng nhập, ngoài bước trim đã có; không bỏ dấu hay khoảng trắng bên trong mã. Hai thiết bị cùng tên nhưng mã khác nhau vẫn được chấp nhận.
 
-Giao diện HTML/CSS/JavaScript tại `/` nhập dữ kiện, kiểm tra, xác nhận và dựng biên bản nháp theo mẫu demo. Chưa lưu hồ sơ, database, AI/RAG hay xuất tệp; các mục phía trên vẫn là phạm vi đề xuất.
+Giao diện HTML/CSS/JavaScript tại `/` nhập, kiểm tra, xác nhận và dựng biên bản bàn giao theo mẫu, hỗ trợ tải Word/PDF sau khi duyệt. Hợp đồng dịch vụ phần mềm mới có API kiểm tra dữ kiện, chưa nối hội thoại hay xuất tệp.
 
 ## English
 
@@ -98,7 +98,7 @@ This public repository includes a document-type catalog, TypeScript/Zod handover
 
 Equipment validation rejects duplicate asset IDs using NFC normalization, edge trimming, and case-insensitive comparison. Errors identify the `asset_id` field of every later occurrence. Output IDs retain their case and Unicode representation apart from existing edge trimming; accents and internal whitespace are not removed. Matching equipment descriptions with different IDs remain valid.
 
-The browser form validates/reviews/confirms facts, creates a readable template-based demo draft and downloads a matching editable DOCX or PDF through the API. PDF conversion requires local LibreOffice. There is no persistence, database or AI/RAG yet. The sections above describe proposed scope, not completed features.
+The handover form supports review and DOCX/PDF downloads. PDF conversion requires local LibreOffice. Software service agreements are validation-only; the catalog entry does not enable chat, drafting or exports for that type.
 
 ### Kiểm tra local / Local checks
 
@@ -109,6 +109,22 @@ npm ci
 npm run check
 npm test
 ```
+
+### Hợp đồng dịch vụ phần mềm / Software service agreements
+
+Kiểm tra [dữ kiện giả](examples/agreement.valid.json) bằng `npm start` rồi chạy ở terminal khác:
+
+```bash
+curl -sS -H 'Content-Type: application/json' --data-binary @examples/agreement.valid.json http://127.0.0.1:3001/api/agreements/validate
+```
+
+API trả 200 với dữ kiện hợp lệ, hoặc 422 kèm mã lỗi, đường dẫn trường (chỉ số từ 0) và câu hỏi bằng tiếng Việt. Thử xóa `fee.vat_treatment` hoặc giảm đợt thanh toán thứ hai 1 đồng. Không tự tính thuế, sửa tiền hay xác nhận thay người dùng.
+
+The [validator](src/agreement-input.ts) adapts company fields and fixed VND fees from prototype `c4d79c1`. Demo constraints, not legal requirements:
+
+- Two distinct company identifiers, service scope, deliverables, acceptance criteria and payment method. Dates are real `YYYY-MM-DD` values.
+- Explicit fee and 1–30 payments in whole VND, each positive and at most 10¹². The payment sum must match the fee on the same VAT basis: `included`, `excluded` or `not_applicable`. No rate is inferred or verified.
+- 1–30 uniquely identified milestones within the inclusive contract period. Payments may be advances or due after the service ends. None can precede the effective date. If `after_milestone` is supplied, that milestone must exist and payment cannot be due earlier than its planned date. This checks dates, not actual completion.
 
 ### Ngày bàn giao / Handover dates
 
