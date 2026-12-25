@@ -8,6 +8,23 @@ import { intake } from '../src/ai/intake.ts';
 const prompt = 'Công ty tôi vừa cấp cho nhân viên Nguyễn Văn A một chiếc MacBook Air M4 để làm việc, giúp tôi soạn giấy tờ bàn giao.';
 const facts = JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
 
+test('do not treat the borrowing company as its representative', async()=>{
+  const prompt='Soạn biên bản cho Công ty Mẫu Trúc mượn 1 chiếc Canon R8 trong 7 ngày.';
+  for(const name of ['Công ty Mẫu Trúc','Mẫu Trúc']) {
+    const answers={'receiving_party.name':name,'items.0.name':'Canon R8'};
+    const turn=await intake({prompt},{generate:async()=>JSON.stringify({type:'device_handover',answers})});
+    assert.equal(turn.answers['receiving_party.organization'],'Công ty Mẫu Trúc');
+    assert.equal(turn.answers['receiving_party.name'],undefined);
+    assert.equal(turn.field,'loan_start');
+  }
+  const org = 'receiving_party.organization';
+  const uncertain = await intake({prompt},{generate:async()=>JSON.stringify({
+    type:'device_handover',answers:{[org]:'Trúc'}
+  })});
+  assert.equal(uncertain.field,org);
+  assert.equal(uncertain.answers.loan_duration,'7 ngày');
+});
+
 test('never count a model number, partial quantity or duration as equipment', async () => {
   for (const [description, count] of [['Canon R8','8'],['12 chiếc Canon R8','1'],['Canon R8 trong 7 ngày','7']]) {
     const turn = await intake({prompt:'Bàn giao '+description}, {generate:async()=>JSON.stringify({

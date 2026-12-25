@@ -298,6 +298,12 @@ responsibilities and loan terms after changing it. No end date is inferred.
 Counts and serials that cannot be tied to the stated row need clarification.
 The offline recognizer covers only the documented sentence patterns.
 
+Optional facts for the API: `handover_time` (`HH:mm`), `copies`,
+`copies_delivering`, `copies_receiving` (integers; provide all three and
+balance the distribution), `address`, `registration` and `authority` on
+each party, `appearance` and `accessories` on each device. Both draft paths
+preserve supplied values. These do not change the legacy web form.
+
 ### Kiểm tra nội dung ngoại tuyến / Offline review demo
 
 Chạy `node examples/ai-demo.mjs` để xem năm ca với người, thiết bị và nguồn giả.

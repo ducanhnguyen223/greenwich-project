@@ -34,6 +34,18 @@ const message = 'Bên giao là Công ty Mẫu, người giao Minh A, Trưởng p
 const additions = { [field]: 'Công ty Mẫu', 'delivering_party.name': 'Minh A', 'delivering_party.role': 'Trưởng phòng IT' };
 const fake = values => ({ generate: async () => JSON.stringify({ answers: values }) });
 
+test('ask about missing or inconsistent copies and keep the confirmed time',async()=>{
+  const first=await intake({answers:{handover_time:'09:30'},field:'copies',answer:'3'});
+  assert.equal(first.field,'copies_delivering');
+  const second=await intake({answers:first.answers,field:first.field,answer:'1'});
+  assert.equal(second.field,'copies_receiving');
+  const mismatch=await intake({answers:second.answers,field:second.field,answer:'1'});
+  assert.match(mismatch.question,/3.*1.*1/);
+  const ok=await intake({answers:mismatch.answers,field:'copies_receiving',answer:'2'});
+  assert.equal(ok.answers.handover_time,'09:30');
+  assert.equal(ok.field,'delivering_party.organization');
+});
+
 test('replace invalid answers; equivalent facts neither overwrite original spelling nor conflict',async()=>{
   for (const [key,old,value,want] of [
     ['handover_date','2027-02-30','2027-02-28','2027-02-28'],

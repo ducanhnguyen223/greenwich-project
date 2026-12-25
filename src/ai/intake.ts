@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { handoverTextSchema as text } from '../handover-text.ts';
 import { handoverIntentLabels, handoverIntentSchema } from '../handover-intent.ts';
-import { validateHandoverInput } from '../handover-input.ts';
+import { validateHandoverInput, checkCopies } from '../handover-input.ts';
 import { ProviderError, type AiProvider } from './provider.ts';
 import { checkMembers } from './candidate.ts';
 import { maxHandoverItems } from '../handover-items.ts';
@@ -10,6 +10,7 @@ import { handoverDateSchema } from '../handover-date.ts';
 const columns = {
   name: 'tên thiết bị', quantity: 'số lượng (số nguyên)', unit: 'đơn vị tính',
   asset_id: 'mã tài sản', serial: 'số sê-ri', condition: 'tình trạng thiết bị',
+  accessories:'phụ kiện kèm theo', appearance:'ngoại quan',
 };
 const labels: Record<string, string> = {
   'delivering_party.organization': 'tên tổ chức giao',
@@ -18,11 +19,19 @@ const labels: Record<string, string> = {
   'receiving_party.name': 'họ tên người nhận',
   'receiving_party.role': 'chức vụ người nhận',
   'receiving_party.organization': 'tên tổ chức nhận',
+  'delivering_party.address':'địa chỉ bên giao',
+  'receiving_party.address':'địa chỉ bên nhận',
+  'delivering_party.registration':'mã đăng ký bên giao',
+  'receiving_party.registration':'mã đăng ký bên nhận',
+  'delivering_party.authority':'căn cứ đại diện bên giao',
+  'receiving_party.authority':'căn cứ đại diện bên nhận',
   ...Object.fromEntries(Array.from({ length: maxHandoverItems }, (_, i) =>
     Object.entries(columns).map(([key, label]) => [`items.${i}.${key}`, `${label} ở dòng ${i + 1}`])
   ).flat()),
   document_number: 'số biên bản',
   handover_date: 'ngày bàn giao (YYYY-MM-DD)',
+  handover_time: 'giờ bàn giao (HH:mm)',
+  copies:'tổng số bản lập', copies_delivering:'số bản bên giao giữ', copies_receiving:'số bản bên nhận giữ',
   place: 'địa điểm bàn giao',
   handover_intent: 'hình thức bàn giao',
   loan_duration: 'thời hạn mượn',
@@ -111,6 +120,7 @@ async function extract(prompt: string, provider: AiProvider) {
       'Thiếu dữ kiện thì bỏ khóa, không mặc định số lượng. Nếu không tách được hoặc quá ' + maxHandoverItems +
       ' dòng, trả {"type":"multiple_items","answers":{}}. Một loại với số lượng chung vẫn là một dòng. ' +
       'Bàn giao một dòng thiết bị: chọn device_handover dù thiếu thông tin. ' +
+      'Trong "cho Công ty X mượn", Công ty X là receiving_party.organization, không phải receiving_party.name. Nếu thiếu người đại diện thì bỏ tên. ' +
       'Loại văn bản khác: unsupported. Chưa rõ yêu cầu: unknown. Cả hai trả answers rỗng. ' +
       'Ví dụ "Bàn giao một chiếc Máy X cho An để học" → ' +
       '{"type":"device_handover","answers":{"receiving_party.name":"An","items.0.name":"Máy X","items.0.quantity":"một","items.0.unit":"chiếc","purpose":"học"}}. ' +
@@ -208,6 +218,17 @@ export async function intake(body: unknown, provider?: AiProvider) {
     const intent = explicitIntent(prompt);
     if (intent) answers.handover_intent = intent;
     Object.assign(answers, loanTerms(prompt,intent));
+    const borrower = intent === 'temporary_loan' && /cho (công ty [^,.;\n]{1,60}?) mượn /iu.exec(prompt.normalize('NFC'))?.[1];
+    if (borrower) {
+      const person = answers['receiving_party.name'];
+      if (person && borrower.includes(person.normalize('NFC'))) delete answers['receiving_party.name'];
+      const org = answers['receiving_party.organization'];
+      if (org && org.normalize('NFC') !== borrower) {
+        delete answers['receiving_party.organization'];
+        return {status:'needs_input',answers,field:'receiving_party.organization',question:'Đơn vị nào trực tiếp nhận thiết bị?'};
+      }
+      answers['receiving_party.organization'] = borrower;
+    }
     if ('ask' in result && result.ask) return {
       status:'needs_input', document_type:'device_handover', answers, field:result.ask,
       question:'Mình chưa xác định chắc '+labels[result.ask]+'. Bạn xác nhận giúp mình nhé?'
@@ -282,7 +303,14 @@ export async function intake(body: unknown, provider?: AiProvider) {
     const path = field.split('.');
     const target = path.length === 1 ? facts : path[0] === 'items' ? facts.items[Number(path[1])]
       : path[0] === 'receiving_party' ? facts.receiving_party : facts.delivering_party;
-    Object.assign(target, { [path.at(-1)!]: field.endsWith('.quantity') ? quantity(value) : value });
+    const numeric = field.endsWith('.quantity') || field.startsWith('copies');
+    Object.assign(target, { [path.at(-1)!]: numeric ? quantity(value) : value });
+  }
+  const copiesIssue = checkCopies(facts);
+  if (copiesIssue) {
+    const field = String(copiesIssue.path[0]);
+    return {status:'needs_input',document_type:'device_handover',answers,field,
+      question:copiesIssue.code === 'copies_conflict' ? copiesIssue.message : 'Bạn cho biết '+labels[field]+'?'};
   }
   const result = validateHandoverInput(facts);
   const document_type = 'device_handover';

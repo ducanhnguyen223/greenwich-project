@@ -1,12 +1,31 @@
 import { createHash } from 'node:crypto';
 import { documentTypes } from './document-types.ts';
 import { handoverIntentLabels } from './handover-intent.ts';
-import { validateHandoverInput } from './handover-input.ts';
+import { validateHandoverInput, type HandoverFacts } from './handover-input.ts';
 
 export type DraftBlock = { kind: 'heading' | 'paragraph'; text: string }
   | { kind: 'table'; headers: string[]; rows: string[][] };
 
 export const equipmentColumns = ['STT','Tên thiết bị','Mã tài sản','Số sê-ri','ĐVT','SL','Tình trạng'] as const;
+
+// Optional, confirmed details must survive both template and AI-assisted export.
+export function handoverDetails(facts: HandoverFacts) {
+  const line = (label: string, value?: string): DraftBlock[] =>
+    value ? [{kind:'paragraph', text:label+': '+value}] : [];
+  const party = (p: HandoverFacts['receiving_party']) => [
+    ...line('Địa chỉ',p.address), ...line('Mã đăng ký',p.registration), ...line('Căn cứ đại diện',p.authority)
+  ];
+  return {
+    party,
+    time: facts.handover_time ? facts.handover_time.replace(':',' giờ ')+' phút' : '',
+    items: facts.items.flatMap((item,i)=>[
+      ...line('Phụ kiện (dòng '+(i+1)+')',item.accessories),
+      ...line('Ngoại quan (dòng '+(i+1)+')',item.appearance)
+    ]),
+    distribution: facts.copies ? [{kind:'paragraph' as const,
+      text:'Biên bản được lập thành '+facts.copies+' bản, bên giao giữ '+facts.copies_delivering+' bản, bên nhận giữ '+facts.copies_receiving+' bản.'}] : []
+  };
+}
 
 export function handoverLayout(unit:string, number:string, sender:string, recipient:string) {
   return {
@@ -35,23 +54,27 @@ export function buildHandoverDraft(input: unknown) {
   const result = validateHandoverInput(input);
   if (!result.success) return result;
   const facts = result.data;
+  const details = handoverDetails(facts);
   // Section order/field-only narrative adapted from prototype render.ts/schema.ts at c4d79c1.
   const blocks: DraftBlock[] = [
     { kind: 'paragraph', text: `Số biên bản: ${facts.document_number}` },
     { kind: 'paragraph', text: `Ngày bàn giao: ${facts.handover_date.split('-').reverse().join('/')} — Địa điểm: ${facts.place}` },
     { kind: 'paragraph', text: `Tính chất giao nhận (theo khai báo): ${handoverIntentLabels[facts.handover_intent]}` },
+    ...(facts.handover_time ? [{kind:'paragraph' as const,text:'Giờ bàn giao: '+details.time}] : []),
     { kind: 'heading', text: 'Các bên bàn giao' },
     ...([['Bên giao', facts.delivering_party], ['Bên nhận', facts.receiving_party]] as const)
-      .map(([label, party]) => ({ kind: 'paragraph' as const, text: `${label}: ${party.name} — ${party.role}; đơn vị: ${party.organization}.` })),
+      .flatMap(([label, party]) => [{ kind: 'paragraph' as const, text: `${label}: ${party.name} — ${party.role}; đơn vị: ${party.organization}.` }, ...details.party(party)]),
     { kind: 'heading', text: 'Thiết bị bàn giao' },
     { kind: 'table', headers: ['Mã tài sản', 'Thiết bị', 'Số serial', 'Số lượng', 'Đơn vị', 'Tình trạng'],
       rows: facts.items.map(item => [item.asset_id, item.name, item.serial, String(item.quantity), item.unit, item.condition]) },
+    ...details.items,
     { kind: 'heading', text: 'Mục đích do người lập cung cấp' },
     { kind: 'paragraph', text: facts.purpose },
     ...(facts.loan_duration ? [{ kind: 'paragraph' as const,
       text: 'Thời hạn mượn: '+facts.loan_duration+' kể từ '+facts.loan_start }] : []),
     { kind: 'heading', text: 'Trách nhiệm do người lập cung cấp' },
     { kind: 'paragraph', text: facts.responsibilities },
+    ...details.distribution,
   ];
   const draft = {
     document_type: 'device_handover' as const,

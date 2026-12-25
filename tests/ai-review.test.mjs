@@ -16,6 +16,23 @@ const line = 'Tại thời điểm kiểm tra, tình trạng của {device} đư
 const inspect = (text, evidence = 'inspection:1') => fake({clauses:[{...clause, text, evidence}]});
 const base = buildHandoverDraft(facts).draft;
 
+test('both document paths preserve confirmed time, parties, equipment details and distribution',async()=>{
+  const extra = {...facts,handover_time:'08:05',copies:3,copies_delivering:1,copies_receiving:2,
+    items:[{...facts.items[0],accessories:'01 bộ sạc',appearance:'Vết xước ở góc trái'}],
+    delivering_party:{...facts.delivering_party,address:'Địa chỉ mẫu',authority:'Ủy quyền thử',registration:'DN-MAU'}};
+  const plain = buildHandoverDraft(extra);
+  assert.equal(plain.success,true);
+  const ai = await previewInspection(extra,plain.draft.facts_digest,inspect(line));
+  for(const draft of [plain.draft,ai.draft]) {
+    const text=draft.blocks.map(b=>b.text).join('\n');
+    for(const part of ['08 giờ 05 phút','Địa chỉ mẫu','Ủy quyền thử','DN-MAU','01 bộ sạc','Vết xước ở góc trái',
+      '3 bản, bên giao giữ 1 bản, bên nhận giữ 2 bản']) assert.ok(text.includes(part),part);
+  }
+  for(const patch of [{copies:4},{copies_receiving:undefined},{copies:1.5},{copies_delivering:-1},{handover_time:'24:00'}])
+    assert.equal(buildHandoverDraft({...extra,...patch}).success,false);
+  assert.equal((await previewInspection({...extra,handover_time:'09:05'},plain.draft.facts_digest,inspect(line))).status,'needs_confirmation');
+});
+
 test('a postponement is not a return, even with decomposed accents', async () => {
   const never = { generate: async () => assert.fail('wrong topic reached provider') };
   for (const q of ['hoãn trả thiết bị', 'HOÃN TRẢ THIẾT BỊ'.normalize('NFD'), 'hoan tra thiet bi']) {
