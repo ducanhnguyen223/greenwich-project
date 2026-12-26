@@ -333,7 +333,7 @@ Gửi JSON đến `POST /api/intake` với dữ liệu giả:
 {"prompt":"Công ty tôi vừa cấp cho nhân viên Nguyễn Văn A một chiếc MacBook Air M4 để làm việc, giúp tôi soạn giấy tờ bàn giao."}
 ```
 
-Với `needs_input`, gửi lại `{answers, field, answer}`: giữ nguyên hai giá trị đầu
+Với `needs_input`, gửi lại `{document_type, answers, field, answer}`: giữ nguyên ba giá trị đầu
 từ phản hồi và nhập một câu trả lời cho trường được hỏi. Nếu có `options`, dùng
 mã lựa chọn. Khi nhận `confirm_facts`, cho người dùng kiểm tra trước khi gửi
 `facts` sang `POST /api/handovers/drafts`. Chưa tích hợp vào giao diện.
@@ -345,7 +345,8 @@ When a provider can separate a list, it returns indexed fields such as
 `items.0.name` and `items.1.serial` in the same flat answers object.
 The API asks about missing fields by row (1–30). Check the assignment of
 quantities and serials before confirming: text matching cannot prove it.
-For a natural follow-up, send `{answers, field, message}` instead of `answer`.
+For a natural follow-up, send `{document_type, answers, field, message}` instead of `answer`.
+Older handover clients may omit `document_type`; agreements must include it.
 The optional provider receives the initial prompt on start, then only the
 current field key and new message per follow-up, never the prior answers.
 Use synthetic data. Without a provider, `provider_required` preserves the
