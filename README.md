@@ -155,6 +155,27 @@ Review covers the displayed draft, signers and a fresh revision, even if
 previous text is restored. A new generation invalidates prior approval.
 This is a synthetic demonstration, not a complete contract for signing.
 
+**Lưu nháp tùy chọn / Optional draft storage** (CLI, một người, chỉ dữ liệu giả):
+chạy một MongoDB thử nghiệm riêng trên `127.0.0.1:27921` với thư mục mới,
+ví dụ trên macOS trong terminal khác:
+
+```sh
+case_dir=$(mktemp -d)
+mongod --dbpath "$case_dir" --bind_ip 127.0.0.1 --port 27921 --nounixsocket
+```
+
+Sau `XAC NHAN`, nhập `LUU` thay vì mã duyệt để lưu và thoát. Chạy lại
+`node examples/agreement-demo.mjs <caseId>` với mã hồ sơ vừa nhận. Sửa
+`scope`, xác nhận và lưu lần nữa để thêm phiên bản. Dùng lại cùng thư mục
+khi khởi động lại MongoDB; thư mục tạm không phải bản sao lưu lâu dài.
+
+Only explicit saves append facts and a deterministic draft to
+`vanban_core_demo.agreement_versions`. Opening the latest version requires
+fresh confirmation and review before export. No raw chat or approval is stored.
+The fixed demo identity is not authentication; anyone with local DB access
+can read the fixtures. No web storage or automatic deletion. New unsaved
+samples can still be previewed and exported without MongoDB.
+
 ### Ngày bàn giao / Handover dates
 
 Module [handover-date.ts](src/handover-date.ts) kiểm tra chuỗi ngày đúng `YYYY-MM-DD` và ngày thực sự tồn tại, gồm quy tắc năm nhuận. Không tự trim, đoán định dạng, chuyển múi giờ hoặc giới hạn ngày theo hôm nay. Quy tắc được kế thừa từ prototype `src/schema.ts` tại `c4d79c1`, nay được dùng trong bộ kiểm tra biên bản và API local bên dưới.

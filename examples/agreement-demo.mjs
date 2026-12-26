@@ -3,6 +3,8 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { intake } from '../src/ai/intake.ts';
 import { createAgreementExport } from '../src/handover-docx.ts';
+import { MongoClient } from 'mongodb';
+import { agreementCases } from '../src/agreement-cases.ts';
 
 const sample = JSON.parse(readFileSync(new URL('agreement.valid.json',import.meta.url)));
 const document_type = 'software_services_agreement';
@@ -26,8 +28,20 @@ export async function sampleConfirmation(previous={}) {
   return {...turn,supplied};
 }
 
-async function run(cli) {
-  let turn=await sampleConfirmation();
+function editableAnswers(facts) {
+  const answers={};
+  function visit(value,path) {
+    if (typeof value!=='object') answers[path]=String(value);
+    else for (const [key,v] of Object.entries(value)) visit(v,path ? path+'.'+key : key);
+  }
+  visit(facts,'');
+  return answers;
+}
+
+export async function run(cli,cases,caseId) {
+  const saved=caseId===undefined ? null : await cases.open(caseId);
+  if (caseId!==undefined && !saved) throw new Error('unavailable_case');
+  let turn=saved ? {...saved,answers:editableAnswers(saved.facts)} : await sampleConfirmation();
   while (true) {
     for (const [k,v] of Object.entries(turn.answers)) console.log(k+': '+v);
     if (turn.status==='needs_input') console.log(turn.question);
@@ -45,11 +59,23 @@ async function run(cli) {
   console.log(draft.title,draft.notice);
   for (const b of draft.blocks) console.log(b.text ?? [b.headers,...b.rows].map(row=>row.join('  ')).join('\n'));
   console.table(draft.signers);
-  const code=draft.draft_digest.slice(0,12);
-  if (await cli.question('Nhập '+code+' để duyệt và xuất bản mẫu, Enter để hủy: ')!==code) return;
+  const code=view.revision.slice(-12);
+  const action=await cli.question('LUU để lưu nháp mẫu, '+code+' để duyệt và xuất, Enter để hủy: ');
+  if (action==='LUU') {
+    const ref=await cases.save(turn.facts,turn.facts_digest,saved?.ref);
+    console.log('Đã lưu phiên bản '+ref.version+'. Mở lại: node examples/agreement-demo.mjs '+ref.caseId);
+    return ref;
+  }
+  if (action!==code) return;
+  async function checkCurrent() {
+    if (saved && (await cases.open(caseId))?.ref.version!==saved.ref.version)
+      throw new Error('unavailable_version');
+  }
+  await checkCurrent();
   assert.ok(session.acknowledge(view));
   const files=await session.exportFiles(view);
   assert.ok(files.success);
+  await checkCurrent();
   const dir='.local/agreement-'+view.revision;
   mkdirSync(dir,{recursive:true});
   writeFileSync(dir+'/agreement.docx',files.buffer,{flag:'wx'});
@@ -59,5 +85,13 @@ async function run(cli) {
 
 if (import.meta.main) {
   const cli=createInterface({input:process.stdin,output:process.stdout});
-  try { await run(cli); } finally { cli.close(); }
+  // Single-user synthetic demo only. No database connection until open/save.
+  const client=new MongoClient('mongodb://127.0.0.1:27921',{serverSelectionTimeoutMS:2000,directConnection:true});
+  try {
+    const cases=agreementCases(client.db('vanban_core_demo'),{workspaceId:'demo',ownerId:'demo'});
+    await run(cli,cases,process.argv[2]);
+  } catch {
+    console.error('Không thể hoàn tất. Kiểm tra mã hồ sơ, phiên bản mới nhất và MongoDB demo trước khi thử lại.');
+    process.exitCode=1;
+  } finally { cli.close(); await client.close(); }
 }
