@@ -43,8 +43,10 @@ const labels: Record<string, string> = {
 const fields = Object.keys(labels);
 const start = z.strictObject({ prompt: text });
 const partial = z.partialRecord(z.enum(fields), text);
-const reply = z.strictObject({ answers: partial, field: z.enum(fields), answer: text });
-const followUp = z.strictObject({ answers: partial, field: z.enum(fields), message: text });
+const document_type = 'device_handover';
+const turn = { document_type: z.literal(document_type).optional(), answers: partial, field: z.enum(fields) };
+const reply = z.strictObject({ ...turn, answer: text });
+const followUp = z.strictObject({ ...turn, message: text });
 const update = z.strictObject({ answers: partial });
 const extraction = z.strictObject({
   type: z.enum(['device_handover', 'unknown', 'unsupported', 'multiple_items']),
@@ -257,7 +259,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
       const org = answers['receiving_party.organization'];
       if (org && org.normalize('NFC') !== borrower) {
         delete answers['receiving_party.organization'];
-        return {status:'needs_input',answers,field:'receiving_party.organization',question:'Đơn vị nào trực tiếp nhận thiết bị?'};
+        return {status:'needs_input',document_type,answers,field:'receiving_party.organization',question:'Đơn vị nào trực tiếp nhận thiết bị?'};
       }
       answers['receiving_party.organization'] = borrower;
     }
@@ -288,7 +290,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
     const terms = loanTerms(message,intent || previous.handover_intent,field);
     if (!terms) return clarifyDuration(previous);
     if (!provider && !intent && !start && !('loan_duration' in terms))
-      return { status: 'provider_required', answers: previous, field };
+      return { status: 'provider_required', document_type, answers: previous, field };
     const changes: z.infer<typeof partial> = provider ? await extractReply(message, field, provider) : {};
     delete changes.loan_duration;
     delete changes.loan_start;
@@ -297,7 +299,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
     Object.assign(changes, terms);
     if (field.endsWith('.quantity') && changes[field]) {
       const count = message.match(/^(?:(?:số lượng|là)\s*:?\s*)?(một|\d+)(?:\s+(?:chiếc|cái|bộ|máy))?[.!]?$/iu)?.[1];
-      if (count !== changes[field]) return {status:'needs_input',answers:previous,field,
+      if (count !== changes[field]) return {status:'needs_input',document_type,answers:previous,field,
         question:'Bạn cho biết riêng '+labels[field]+'?'};
     }
     const conflicts: string[] = [];
@@ -317,7 +319,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
     if (conflicts.length) {
       const key = conflicts[0];
       return {
-        status: 'needs_clarification', field: key, answers: previous, proposed: changes,
+        status: 'needs_clarification', document_type, field: key, answers: previous, proposed: changes,
         conflicts, question: key === 'handover_intent'
           ? 'Bạn muốn đổi hình thức bàn giao? Nếu đổi, cần xác nhận lại mục đích và trách nhiệm của hai bên.'
           : 'Bạn muốn giữ hay thay đổi ' + labels[key] + '?'
@@ -325,7 +327,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
     }
     answers = { ...previous, ...changes };
     if (invalidField) {
-      return { status: 'needs_input', field: invalidField, answers,
+      return { status: 'needs_input', document_type, field: invalidField, answers,
         question: 'Bạn kiểm tra lại '+labels[invalidField]+' giúp mình nhé?' };
     }
   }
@@ -353,7 +355,6 @@ export async function intake(body: unknown, provider?: AiProvider) {
       question:copiesIssue.code === 'copies_conflict' ? copiesIssue.message : 'Bạn cho biết '+labels[field]+'?'};
   }
   const result = validateHandoverInput(facts);
-  const document_type = 'device_handover';
   if (result.success) return { status: 'confirm_facts', document_type, answers, facts: result.data };
   for (const field of fields) {
     const issue = result.errors.find(error => error.path.join('.') === field);

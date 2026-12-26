@@ -80,6 +80,14 @@ test('local conversation asks only for gaps, corrects dates and reaches the draf
   let turn = await post({ prompt });
   assert.equal(turn.field, 'delivering_party.organization');
   assert.equal(turn.answers['receiving_party.name'], 'Nguyễn Văn A');
+  const typed = {document_type:turn.document_type, answers:turn.answers, field:turn.field};
+  const manual = await post({...typed, message:'Công ty Mẫu Việt'});
+  assert.equal(manual.status,'provider_required');
+  assert.equal(manual.document_type,'device_handover');
+  assert.deepEqual(manual.answers,turn.answers);
+  for (const document_type of ['unknown','software_services_agreement',null])
+    await post({...typed,document_type,answer:'X'},'intake',422);
+  await post({...typed,answer:'X',message:'Y'},'intake',422);
   const asked = new Set();
   while (turn.status === 'needs_input') {
     const { field, answers } = turn;
@@ -91,7 +99,8 @@ test('local conversation asks only for gaps, corrects dates and reaches the draf
       assert.ok(turn.error);
     }
     const answer = field.split('.').reduce((obj, key) => obj[key], facts);
-    turn = await post({ field, answers: turn.answers, answer });
+    assert.equal(turn.document_type,'device_handover');
+    turn = await post({ document_type:turn.document_type, field, answers: turn.answers, answer });
   }
   assert.equal(turn.status, 'confirm_facts');
   assert.equal(turn.facts.receiving_party.name, 'Nguyễn Văn A');
