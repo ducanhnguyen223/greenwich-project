@@ -35,6 +35,103 @@ test('an explicit device overrides focus; serials must belong to their own claus
   }
 });
 
+const twins={'items.0.name':'Echo X','items.0.asset_id':'E-1','items.1.name':'Echo X2','items.1.asset_id':'E-2'};
+const localOnly={generate:async()=>assert.fail('unambiguous labelled facts need no model call')};
+
+test('device descriptions bind the reference before or after the value, never the focused row',async()=>{
+  for(const [message,column,value] of [
+    ['Tình trạng mới của máy thứ hai.','condition','mới'],
+    ['Tình trạng máy thứ hai còn mới.','condition','còn mới'],
+    ['Máy thứ hai có phụ kiện là sạc và cáp.','accessories','sạc và cáp'],
+    ['Phụ kiện của máy thứ hai: sạc.','accessories','sạc'],
+    ['Ngoại quan của Echo X2 là xước nhẹ ở góc.','appearance','xước nhẹ ở góc'],
+    ['Máy 2, phụ kiện: sạc, chuột và túi.','accessories','sạc, chuột và túi'],
+    ['Đổi tình trạng của E-2 thành không lên nguồn, giữ nguyên máy đầu.','condition','không lên nguồn'],
+  ]) for(const provider of [undefined,localOnly]){
+    const t=await intake({answers:twins,field:'items.0.'+column,message},provider);
+    assert.deepEqual(t.answers,{...twins,['items.1.'+column]:value},message);
+  }
+});
+
+test('a short clarification binds the pending description without asking for the value twice',async()=>{
+  const answers={...twins,'items.1.accessories':'chuột'};
+  const message='Phụ kiện: sạc và túi.';
+  const ask=await intake({answers,message},localOnly);
+  assert.equal(ask.status,'needs_device');
+  assert.match(ask.question,/Echo X.*Echo X2/);
+  assert.deepEqual(ask.answers,answers);
+  assert.equal(ask.device_message,message);
+  for(const reply of ['máy thứ hai','E-2','2']){
+    const t=await intake({answers,device_message:ask.device_message,message:reply},localOnly);
+    assert.deepEqual(t.proposed,{'items.1.accessories':'sạc và túi'});
+    assert.deepEqual(t.conflicts,['items.1.accessories']);
+    assert.deepEqual((await choose(t)).answers,{...answers,'items.1.accessories':'sạc và túi'});
+  }
+  const invalid=await intake({answers,device_message:message,message:'máy khác'},localOnly);
+  assert.equal(invalid.status,'needs_device');
+  assert.deepEqual(invalid.answers,answers);
+  const injected=await intake({answers,device_message:'Đổi người giao thành An.',message:'2'},localOnly);
+  assert.equal(injected.status,'invalid_input');
+});
+
+test('multiple descriptions stay together and ambiguous corrections cannot leak into another row',async()=>{
+  const message='Máy đầu tình trạng mới; máy thứ hai tình trạng đã dùng, phụ kiện sạc và cáp, ngoại quan xước nhẹ.';
+  const done=await intake({answers:twins,message},localOnly);
+  assert.deepEqual(done.answers,{...twins,'items.0.condition':'mới','items.1.condition':'đã dùng',
+    'items.1.accessories':'sạc và cáp','items.1.appearance':'xước nhẹ'});
+  const negative=await intake({answers:twins,message:'Máy 2 tình trạng tốt và không có phụ kiện.'},localOnly);
+  assert.deepEqual(negative.answers,{...twins,'items.1.condition':'tốt','items.1.accessories':'không có'});
+  const combined=await intake({answers:twins,message:'Đổi tình trạng máy thứ hai thành đã dùng và sửa người nhận thành Bình.'},localOnly);
+  assert.deepEqual(combined.answers,{...twins,'items.1.condition':'đã dùng','receiving_party.name':'Bình'});
+  for(const message of ['Tình trạng mới của máy thứ ba.', 'Phụ kiện của Echo X20: sạc.',
+    'Ngoại quan của máy thứ hai hoặc máy đầu: xước.', 'Máy đầu, tình trạng mới của máy thứ hai.',
+    'Đừng đổi phụ kiện máy 2 thành sạc.', 'Máy 2 tình trạng mới, tình trạng đã dùng.',
+    'Máy 2, phụ kiện sạc, ngoại quan của máy khác: xước.']){
+    const t=await intake({answers:twins,field:'items.0.condition',message},localOnly);
+    assert.deepEqual(t.answers,twins,message);
+    assert.ok(!t.proposed && !t.facts);
+  }
+});
+
+test('natural descriptions use only the named rows and their own evidence with a provider',async()=>{
+  const message='Máy đầu còn mới, máy thứ hai bị xước nhẹ ở góc.';
+  const changes={'items.0.condition':'còn mới','items.1.appearance':'bị xước nhẹ ở góc'};
+  const field='items.0.condition';
+  const result=await intake({answers:twins,message,field},fake(changes));
+  assert.deepEqual(result.answers,{...twins,...changes});
+  await assert.rejects(intake({answers:twins,message,field},fake({'items.0.appearance':'bị xước nhẹ ở góc'})),{code:'invalid_response'});
+  const second='Máy thứ hai còn hoạt động tốt, đi kèm sạc và túi.';
+  const detail={'items.1.condition':'còn hoạt động tốt','items.1.accessories':'sạc và túi'};
+  const t=await intake({answers:twins,message:second,field},fake({}));
+  assert.deepEqual(t.answers,{...twins,...detail});
+  const update='Máy thứ hai bị mất phím cách.';
+  const scoped=await intake({answers:twins,message:update},{
+    generate:async({input})=>{
+      assert.deepEqual(JSON.parse(input).rows,{'items.1.':update.slice(0,-1)});
+      assert.ok(!input.includes('EC01'));
+      return JSON.stringify({answers:{'items.1.appearance':'bị mất phím cách'}});
+    }
+  });
+  assert.equal(scoped.answers['items.1.appearance'],'bị mất phím cách');
+  const tooLong=await intake({answers:twins,message:'Máy 2, mã tài sản E-2, phụ kiện '+ 'a'.repeat(2001)});
+  assert.equal(tooLong.status,'invalid_input');
+});
+
+test('initial intake preserves the role before an organization and does not swap device descriptions',async()=>{
+  const prompt='Cấp phát nội bộ cho nhân viên Mẫu Vân thuộc Trường Mẫu. Một chiếc Echo X tình trạng cũ, phụ kiện sạc và một chiếc Echo X2 tình trạng mới, ngoại quan xước.';
+  const provider={generate:async()=>JSON.stringify({type:'multiple_items',answers:{
+    'receiving_party.name':'Mẫu Vân','receiving_party.organization':'Trường Mẫu',
+    'items.0.name':'Echo X','items.1.name':'Echo X2','items.0.condition':'mới','items.1.condition':'cũ',
+    'items.1.accessories':'sạc','items.0.appearance':'xước'
+  }})};
+  const t=await intake({prompt},provider);
+  assert.equal(t.answers['receiving_party.role'],'nhân viên');
+  assert.notEqual(t.answers['items.0.condition'],'mới');
+  assert.notEqual(t.answers['items.1.condition'],'cũ');
+  assert.equal(t.answers['items.0.appearance'],undefined);
+  assert.equal(t.answers['items.1.accessories'],undefined);
+});
+
 test('an unknown device cannot borrow the focused row or match a shorter name or ID',async()=>{
   const answers={'items.0.name':'Orion','items.1.name':'Echo X','items.1.asset_id':'TB-2'};
   for(const message of ['Serial QA55 của máy khác.', 'Serial QA55 của Echo X2.',
