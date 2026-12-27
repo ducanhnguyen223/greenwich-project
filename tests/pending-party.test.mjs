@@ -10,7 +10,7 @@ const provider = data => ({generate:async()=>JSON.stringify(data)});
 const field = 'receiving_party.name';
 
 test('ask for an unresolved recipient before confirmation, retaining known equipment',async()=>{
-  const prompt='Lập biên bản bàn giao 2 chiếc Mẫu R11. Người nhận chưa chốt.';
+  const prompt='Lập biên bản bàn giao 2 chiếc Mẫu R11, người nhận chưa chốt.';
   const equipment={'items.0.name':'Mẫu R11','items.0.quantity':'2','items.0.unit':'chiếc'};
   let turn=await intake({prompt},provider({type:'device_handover',answers:{...equipment,[field]:'chưa chốt'}}));
   assert.deepEqual(turn.answers,equipment);

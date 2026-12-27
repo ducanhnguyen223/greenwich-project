@@ -59,7 +59,34 @@ function rowCount(answers: z.infer<typeof partial>) {
   return Math.max(...indices) + 1 === indices.size ? indices.size : 0;
 }
 
-// shortcut: offline demo recognises a single explicitly described allocation, not general Vietnamese.
+// Accept only a complete counted list. Do not keep a partial parse as a single device.
+function listedEquipment(prompt:string) {
+  const sentences=prompt.normalize('NFC').split(/[.!;\n]+/u).map(s=>s.trim()).filter(Boolean);
+  const list=sentences.filter(s=>!/^(?:người|bên) nhận\b/iu.test(s) || !pendingIdentity('receiving_party.name',s));
+  if (list.length!==1 || sentences.length>2) return;
+  const match=/^(?:nhờ )?(?:(?:lập|làm|viết|soạn) )?(?:(?:biên bản|giấy) )?bàn giao(?: thiết bị)?\s*:?\s+(.+)$/iu.exec(list[0]);
+  if (!match) return;
+  const [items,purpose,...rest]=match[1].split(/,?\s+(?:dùng\s+)?để\s+/iu);
+  if (rest.length || /(?:^|\s)(?:hoặc|hay|không|chưa|cho|trong|kèm|cùng|mã|tại|ngày|trừ|nếu|nhưng)(?:\s|$)/iu.test(items)) return;
+  if (purpose && /(?:^|\s)(?:một|\d+)\s+(?:chiếc|cái|bộ)\s/iu.test(purpose)) return;
+  const rows=items.split(/\s+và\s+|,\s*/iu);
+  if (rows.length>maxHandoverItems) return;
+  const answers:z.infer<typeof partial>={};
+  for (const [index,row] of rows.entries()) {
+    const parts=row.split(/\s+(?:serial|sê-ri|số sê-ri)\s*:?\s+/iu);
+    const cell=/^(một|\d+)\s+(chiếc|cái|bộ)\s+([\p{L}\p{N}][\p{L}\p{N} -]*)$/iu.exec(parts[0]);
+    if (!cell || / (?:chiếc|cái|bộ|serial) /iu.test(cell[3]) || parts.length>2 ||
+        (parts.length===2 && !/^[\p{L}\p{N}_/-]+$/u.test(parts[1]))) return;
+    const key='items.'+index+'.';
+    answers[key+'quantity']=cell[1];
+    answers[key+'unit']=cell[2];
+    answers[key+'name']=cell[3];
+    if (parts[1]) answers[key+'serial']=parts[1];
+  }
+  if (purpose) answers.purpose=purpose;
+  return {type:rows.length>1?'multiple_items':'device_handover',answers,pendingParty:sentences.length===2};
+}
+
 function offline(prompt: string) {
   prompt = prompt.normalize('NFC');
   if (/hợp đồng|đơn xin/iu.test(prompt)) return { type: 'unsupported', answers: {} };
@@ -240,7 +267,9 @@ export async function intake(body: unknown, provider?: AiProvider) {
   let answers: z.infer<typeof partial>;
   if (initial.success) {
     const { prompt } = initial.data;
-    const result = provider ? await extract(prompt, provider) : offline(prompt);
+    const listed=listedEquipment(prompt);
+    // An explicitly unresolved recipient and fully parsed list need no model guess.
+    const result = provider && !listed?.pendingParty ? await extract(prompt,provider) : listed ?? offline(prompt);
     const rows = result.type === 'multiple_items' && Object.keys(result.answers).length > 0;
     if (result.type !== 'device_handover' && !rows) return { status: result.type };
     const parsed = partial.safeParse(result.answers);
@@ -295,9 +324,14 @@ export async function intake(body: unknown, provider?: AiProvider) {
         /^(?:(?:kể |tính )?từ )?((?:khi|ngày|lúc|thời điểm) [^,;?\n]+)$/iu.exec(message)?.[1]);
     const terms = loanTerms(message,intent || previous.handover_intent,field);
     if (!terms) return clarifyDuration(previous);
-    if (!provider && !intent && !start && !('loan_duration' in terms))
+    const correction = !provider && /^(?:delivering|receiving)_party\.organization$/.test(field)
+      ? /^(?:xin )?(?:sửa|đổi) (?:đơn vị|tổ chức|bên) (giao|nhận) thành ([^,.;!?]+)\.?$/iu.exec(message) : null;
+    const side = field.startsWith('delivering_') ? 'giao' : 'nhận';
+    const replacement = correction && correction[1].toLowerCase()===side ? correction[2].trim() : undefined;
+    if (!provider && !replacement && !intent && !start && !('loan_duration' in terms))
       return { status: 'provider_required', document_type, answers: previous, field };
     const changes: z.infer<typeof partial> = provider ? await extractReply(message, field, provider) : {};
+    if (replacement) changes[field]=replacement;
     delete changes.loan_duration;
     delete changes.loan_start;
     if (start) changes.loan_start = start;

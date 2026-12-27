@@ -136,7 +136,9 @@ For example, the first offline reply can use:
 {"document_type":"software_services_agreement","answers":{"fee.amount":"30000000","fee.currency":"VND"},"field":"provider.legal_name","answer":"Công ty Mẫu Sao"}
 ```
 
-Offline mode recognizes a narrow labelled fee and direct replies. The optional
+Offline mode recognizes labelled fees, an explicit VAT statement after the fee,
+and single labels such as `Bên thuê:`, `Bên cung cấp:`, `Ngày hiệu lực:` and
+`Ngày kết thúc:` in separate sentences (dates: YYYY-MM-DD). The optional
 server-injected provider can extract multiple verbatim values. It receives only
 the current message and requested key. Check all roles, amounts and omissions.
 For extra rows, use zero-based keys such as `milestones.1.title`.
@@ -338,8 +340,13 @@ từ phản hồi và nhập một câu trả lời cho trường được hỏi
 mã lựa chọn. Khi nhận `confirm_facts`, cho người dùng kiểm tra trước khi gửi
 `facts` sang `POST /api/handovers/drafts`. Chưa tích hợp vào giao diện.
 
-The server stores no conversation. Default extraction uses a narrow offline
-pattern for one equipment allocation. For `unknown`, `unsupported` or
+The server stores no conversation. Offline intake also accepts counted lists
+like “Bàn giao 1 chiếc Máy A serial S1 và 2 chiếc Máy B.” and explicit corrections
+like “Đổi đơn vị giao thành Đơn vị Mẫu P.” when answering that field.
+A separate “Bên nhận chưa chốt.” sentence with a fully parsed list needs no
+provider. Common uncertainty replies are not party names; provide actual
+names before confirmation. This is a limited phrase check, not identity verification.
+For `unknown`, `unsupported` or
 `multiple_items`, clarify or switch to manual entry where applicable.
 When a provider can separate a list, it returns indexed fields such as
 `items.0.name` and `items.1.serial` in the same flat answers object.

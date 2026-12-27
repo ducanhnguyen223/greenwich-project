@@ -8,6 +8,35 @@ import { intake } from '../src/ai/intake.ts';
 const prompt = 'Công ty tôi vừa cấp cho nhân viên Nguyễn Văn A một chiếc MacBook Air M4 để làm việc, giúp tôi soạn giấy tờ bàn giao.';
 const facts = JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
 
+test('read an explicit list with a pending recipient without asking a provider to guess',async()=>{
+  const prompt='Người nhận chưa xác định. Lập biên bản bàn giao 5 chiếc Máy đo L2, dùng để đo nhiệt độ.';
+  for (const provider of [undefined,{generate:async()=>assert.fail('unnecessary provider request')}]) {
+    const turn=await intake({prompt},provider);
+    assert.equal(turn.status,'needs_input');
+    assert.deepEqual(turn.answers,{'items.0.quantity':'5','items.0.name':'Máy đo L2','items.0.unit':'chiếc',purpose:'đo nhiệt độ'});
+  }
+});
+
+test('offline separates counted rows and does not silently merge ambiguous equipment',async()=>{
+  const turn=await intake({prompt:'Soạn giấy bàn giao: 2 chiếc Máy A serial S-8 và 1 chiếc Máy B.'});
+  assert.deepEqual(turn.answers,{'items.0.name':'Máy A','items.0.serial':'S-8','items.0.quantity':'2','items.0.unit':'chiếc',
+    'items.1.name':'Máy B','items.1.quantity':'1','items.1.unit':'chiếc'});
+  for(const text of ['Không bàn giao 2 chiếc Máy A.', 'Bàn giao 2 chiếc Máy A và Máy B.',
+    'Bàn giao 1 chiếc Máy A hoặc 2 chiếc Máy B.', 'Bàn giao 1 chiếc Máy A cho Nam.'])
+    assert.equal((await intake({prompt:text})).answers,undefined);
+});
+
+test('offline organization correction requires confirmation and retains the other side',async()=>{
+  const field='delivering_party.organization';
+  const answers={[field]:'Đơn vị Mẫu M','receiving_party.organization':'Đơn vị Mẫu N'};
+  const turn=await intake({field,answers,message:'Đổi đơn vị giao thành Đơn vị Mẫu P.'});
+  assert.equal(turn.status,'needs_clarification');
+  assert.deepEqual(turn.answers,answers);
+  assert.deepEqual(turn.proposed,{[field]:'Đơn vị Mẫu P'});
+  assert.equal((await intake({field,answers,message:'Không đổi đơn vị giao thành Đơn vị Mẫu P.'})).status,'provider_required');
+  assert.equal((await intake({field,answers,message:'Đổi đơn vị nhận thành Đơn vị Mẫu P.'})).status,'provider_required');
+});
+
 test('do not treat the borrowing company as its representative', async()=>{
   const prompt='Soạn biên bản cho Công ty Mẫu Trúc mượn 1 chiếc Canon R8 trong 7 ngày.';
   for(const name of ['Công ty Mẫu Trúc','Mẫu Trúc']) {

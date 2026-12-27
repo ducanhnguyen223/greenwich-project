@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { validateAgreementInput } from '../agreement-input.ts';
+import { handoverDateSchema } from '../handover-date.ts';
 import { handoverTextSchema as text, omitPending, pendingIdentity } from '../handover-text.ts';
 import { checkMembers } from './candidate.ts';
 import { ProviderError, type AiProvider } from './provider.ts';
@@ -63,6 +64,24 @@ async function extract(message:string, requested:string|undefined, provider?:AiP
       }
     } catch { throw new ProviderError('invalid_response'); }
   }
+  if (!provider && !requested) {
+    // Only an explicit, unique label is evidence for a party or a date.
+    const clauses=message.normalize('NFC').split(/[;\n]+|\.(?=\s|$)/u).map(s=>s.trim());
+    const labels:Record<string,string>={
+      'bên cung cấp':'provider.legal_name','bên thuê':'customer.legal_name',
+      'ngày hiệu lực':'effective_date','ngày kết thúc':'end_date'
+    };
+    const seen=new Set<string>();
+    for (const clause of clauses) {
+      const [label,value,...extra]=clause.split(/\s*:\s*/u);
+      const key=Object.hasOwn(labels,label.toLowerCase()) && labels[label.toLowerCase()];
+      if (!key) continue;
+      if (seen.has(key)) delete changes[key];
+      else if (value && !extra.length && (key.endsWith('_date') ? handoverDateSchema.safeParse(value).success :
+        !/[,?]|\s(?:hoặc|hay)\s/iu.test(value))) changes[key]=value;
+      seen.add(key);
+    }
+  }
   // Only a labelled total, not an isolated amount or an instalment.
   const fees = [...message.matchAll(/(?:^|[.,;]\s*)phí(?: dịch vụ)?(?: là|:)?\s+(\d+(?:\s+triệu)?)\s+(đồng|VND)(?=[.,;\s]|$)/giu)];
   const fee = fees[0];
@@ -71,6 +90,12 @@ async function extract(message:string, requested:string|undefined, provider?:AiP
   } else if (fee) {
     changes['fee.amount']=normalize('fee.amount',fee[1]);
     changes['fee.currency']='VND';
+    if (!provider) {
+      const suffix=message.slice(fee.index!+fee[0].length);
+      const vat=/^\s*,\s*((?:đã|chưa) (?:bao )?gồm (?:thuế|VAT)|không áp dụng thuế)\s*(?:[.;]|$)/iu.exec(suffix);
+      if (vat && [...message.matchAll(/thuế|VAT/giu)].length===1)
+        changes['fee.vat_treatment']=normalize('fee.vat_treatment',vat[1]);
+    }
   }
   if (requested && !provider && !fee) changes[requested]=normalize(requested,message);
   return omitPending(changes);
