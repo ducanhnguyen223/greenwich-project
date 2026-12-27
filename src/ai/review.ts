@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { buildHandoverDraft, draftContentDigest, equipmentColumns, handoverLayout, handoverDetails, type DraftBlock } from '../handover-draft.ts';
+import { buildHandoverDraft, draftContentDigest, formalHandover } from '../handover-draft.ts';
 import { validateHandoverInput } from '../handover-input.ts';
 import { parseCandidate, prepareHandover } from './candidate.ts';
 import { retrieveFixture } from './evidence.ts';
@@ -62,16 +62,6 @@ export async function previewInspection(input: unknown, confirmedDigest: string,
   const item = facts.items[0];
   const paragraph = clauses[0].text.replace(/\{device\}|\{condition\}/g,
     key => key === '{device}' ? item.name : item.condition);
-  const [year, month, day] = facts.handover_date.split('-');
-  const { delivering_party: from, receiving_party: to } = facts;
-  const details = handoverDetails(facts);
-  const sentence = (value: string) => /[.!?…]$/u.test(value) ? value : value + '.';
-  const party = (label: string, person: typeof from): DraftBlock[] => [
-    {kind:'heading', text:label},
-    {kind:'paragraph', text:'Họ và tên: ' + person.name + '; chức vụ: ' + sentence(person.role)},
-    {kind:'paragraph', text:'Đơn vị: ' + sentence(person.organization)},
-    ...details.party(person)
-  ];
   // The table carries the condition. Retain the checked disclaimer without repeating the row.
   const disclaimer = clauses[0].text.endsWith('không cấu thành cam kết bảo hành.')
     ? 'không cấu thành cam kết bảo hành.' : 'không phải là cam kết bảo hành.';
@@ -80,27 +70,10 @@ export async function previewInspection(input: unknown, confirmedDigest: string,
   const notes = [paragraph, evidence.quote, inspectionNote, scope];
   if ([facts.purpose, facts.responsibilities].some(value => overlaps(value, notes)))
     return { status: 'blocked' as const };
-  const blocks: DraftBlock[] = [
-    {kind:'paragraph', text:`Hôm nay, ${facts.handover_time ? 'vào lúc '+details.time+', ' : ''}ngày ${day} tháng ${month} năm ${year}, tại ${facts.place}, chúng tôi gồm:`},
-    ...party('I. BÊN GIAO', from), ...party('II. BÊN NHẬN', to),
-    {kind:'heading', text:'III. NỘI DUNG BÀN GIAO'},
-    {kind:'paragraph', text:'Hai bên lập biên bản giao nhận thiết bị sau đây:'},
-    {kind:'table', headers:[...equipmentColumns],
-      rows:[['1',item.name,item.asset_id,item.serial,item.unit,String(item.quantity),item.condition]]},
-    ...details.items,
-    {kind:'paragraph', text:'Mục đích sử dụng: ' + sentence(facts.purpose)},
-    {kind:'paragraph', text:scope},
-    {kind:'paragraph', text:inspectionNote},
-    {kind:'heading', text:'IV. TRÁCH NHIỆM CỦA CÁC BÊN'},
-    {kind:'paragraph', text:sentence(facts.responsibilities)},
-    ...details.distribution
-  ];
   const content = {
     ...base.draft, generation_kind: 'ai_inspection_preview' as const,
-    template_version:'handover-inspection-v3', title:'BIÊN BẢN',
-    notice:'Bản mẫu dùng dữ liệu giả định, không dùng để ký kết.',
-    formal:handoverLayout(from.organization.toUpperCase(),facts.document_number,from.name,to.name),
-    blocks
+    template_version:'handover-inspection-v3',
+    ...formalHandover(facts,[scope,inspectionNote])
   };
   return { status: 'review_required' as const, evidence, paragraph,
     draft: { ...content, draft_digest: draftContentDigest(content) } };

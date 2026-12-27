@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler, type Request, type RequestHandler, t
 import { fileURLToPath } from 'node:url';
 import { validateHandoverInput } from './handover-input.ts';
 import { validateAgreementInput } from './agreement-input.ts';
+import { previewAgreement } from './agreement-draft.ts';
 import { buildHandoverDraft } from './handover-draft.ts';
 import { buildHandoverDocx } from './handover-docx.ts';
 import { convertDocxToPdf, PdfConversionError } from './pdf-converter.ts';
@@ -51,8 +52,12 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
     const result = validateAgreementInput(req.body);
     res.status(result.success ? 200 : 422).json(result);
   });
+  app.post('/api/agreements/drafts',jsonBody,(req:Request,res:Response)=>{
+    const view=previewAgreement(req.body?.facts,req.body?.facts_digest);
+    res.status(view.status==='review_required'?200:view.status==='needs_input'?422:409).json(view);
+  });
   app.post('/api/handovers/drafts', jsonBody, (req: Request, res: Response) => {
-    const result = buildHandoverDraft(req.body);
+    const result = buildHandoverDraft(req.body,req.query.layout==='formal');
     res.status(result.success ? 200 : 422).json(result);
   });
   app.post('/api/handovers/reviews',jsonBody,(req:Request,res:Response)=>{

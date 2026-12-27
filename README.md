@@ -128,12 +128,15 @@ The [validator](src/agreement-input.ts) adapts company fields and fixed VND fees
 
 **Hội thoại / Intake.** POST `/api/intake` with
 `{"prompt":"Soạn hợp đồng dịch vụ phần mềm, phí 30 triệu đồng."}`.
-For each missing fact, send back `document_type`, `answers`, `field` and either
-`answer` (explicit single-field choice) or `message` (propose a change).
-For example, the first offline reply can use:
+Use `prompt` first, then send the returned `document_type`, `answers`, `field`
+and a free-form `message` containing any number of related facts. The field
+is a hint, not a destination for the entire message. Reserve `answer` for a
+deliberate single-field edit or selection. Messages allow 8,000 UTF-16 units;
+individual values keep the 2,000 limit. Vietnamese dates such as 5/1/2027
+are normalized before calendar validation. Offline example:
 
 ```json
-{"document_type":"software_services_agreement","answers":{"fee.amount":"30000000","fee.currency":"VND"},"field":"provider.legal_name","answer":"Công ty Mẫu Sao"}
+{"document_type":"software_services_agreement","answers":{"fee.amount":"30000000","fee.currency":"VND"},"field":"provider.legal_name","message":"Bên cung cấp: Công ty Mẫu Sao. Bên thuê: Công ty Mẫu Sen."}
 ```
 
 Offline mode recognizes labelled fees, an explicit VAT statement after the fee,
@@ -143,7 +146,17 @@ server-injected provider can extract multiple verbatim values. It receives only
 the current message and requested key. Check all roles, amounts and omissions.
 For extra rows, use zero-based keys such as `milestones.1.title`.
 `needs_clarification` keeps the existing values; resolve changes explicitly.
-`confirm_facts` returns validated facts and their digest, **not** approval.
+`confirm_facts` returns validated facts, **not** approval. For agreements,
+POST the confirmed `{facts,facts_digest}` to `/api/agreements/drafts` for a
+template preview; a stale digest returns 409. This is not an export route.
+Offline extraction recognizes limited wording, not arbitrary Vietnamese.
+Handle `provider_required` without silently replaying prose as `answer`.
+
+For a confirmed equipment handover, POST the validated facts to
+`/api/handovers/drafts?layout=formal`. This reuses the inspection layout,
+not its AI clause or fixture evidence. Display the returned header, table,
+signature blocks and notice before review. Keep the returned template version
+and both digests for review and export. Old form clients retain the default layout.
 
 **Bản mẫu có thể chạy / Runnable demo**: `node examples/agreement-demo.mjs`.
 Chạy từ thư mục repo, chỉ dùng dữ liệu giả. Kịch bản dùng [mẫu W19](examples/agreement.valid.json)

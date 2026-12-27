@@ -201,7 +201,10 @@ test('conflicting suggestions are not applied until a manual choice', async () =
 
 test('rejects invented, cross-row, duplicate and invalid follow-ups', async () => {
   const body = { answers, field, message };
-  assert.equal((await intake(body)).status, 'provider_required');
+  const offline=await intake(body);
+  assert.equal(offline.answers['delivering_party.name'],'Minh A');
+  assert.equal(offline.answers.handover_date,undefined);
+  assert.equal((await intake({...body,message:'Như đã nói ở trên'})).status,'provider_required');
   assert.equal((await intake({ ...body, field: 'items.1.serial' })).status, 'invalid_input');
   for (const provider of [fake({ place: 'Hà Nội' }), fake({ 'items.0.serial': 'Minh A' }),
     { generate: async () => '{"answers":{},"answers":{}}' }]) {
