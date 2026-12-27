@@ -4,6 +4,7 @@ import { validateHandoverInput } from './handover-input.ts';
 import { validateAgreementInput } from './agreement-input.ts';
 import { previewAgreement } from './agreement-draft.ts';
 import { buildHandoverDraft } from './handover-draft.ts';
+import { reviseHandover } from './handover-snapshot.ts';
 import { buildHandoverDocx } from './handover-docx.ts';
 import { convertDocxToPdf, PdfConversionError } from './pdf-converter.ts';
 import { createHandoverReviewStore } from './handover-review.ts';
@@ -59,6 +60,10 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
   app.post('/api/handovers/drafts', jsonBody, (req: Request, res: Response) => {
     const result = buildHandoverDraft(req.body,req.query.layout==='formal');
     res.status(result.success ? 200 : 422).json(result);
+  });
+  app.post('/api/handovers/revisions',jsonBody,async(req:Request,res:Response)=>{
+    const result=await reviseHandover(req.body,intakeProvider);
+    res.status(result.success?200:result.status).json(result);
   });
   app.post('/api/handovers/reviews',jsonBody,(req:Request,res:Response)=>{
     const result=reviewStore.issue(req.body);

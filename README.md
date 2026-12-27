@@ -436,7 +436,18 @@ it retrieves the synthetic inspection passage and asks for two sentences
 within a limited Vietnamese vocabulary. The device and condition are inserted
 locally. The source is a fixture, not a warranty or a legal reference.
 The digest detects changes, not consent. The preview requires human review
-and cannot be exported with the template snapshot. No web route is enabled.
+and cannot be exported with the original template snapshot.
+
+For formal handovers, POST a validated snapshot and a Vietnamese instruction
+as {snapshot,message} to /api/handovers/revisions. “Viết lại cho lịch sự hơn”
+and “Rút gọn phần mở đầu” change the opening locally. With a provider,
+“Bổ sung ghi nhận tình trạng thiết bị” requests a controlled inspection note
+for one internal-use device. No other intent gets that synthetic passage.
+The checked note is separate from the source quote; this is not legal RAG.
+Use the returned snapshot unchanged for a fresh review and download. Each
+edit has a new revision; the server rebuilds the draft and rechecks any
+inspection wording and source on review/export without another model call.
+The digest binds content, not authorship. No general free-form rewrite.
 
 `createInspectionReview(provider)` keeps one document in memory. Call
 `generate(facts, confirmedDigest)`, show the returned preview, then call
