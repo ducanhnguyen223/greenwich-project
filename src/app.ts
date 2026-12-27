@@ -7,7 +7,7 @@ import { buildHandoverDocx } from './handover-docx.ts';
 import { convertDocxToPdf, PdfConversionError } from './pdf-converter.ts';
 import { createHandoverReviewStore } from './handover-review.ts';
 import { intake } from './ai/intake.ts';
-import type { AiProvider } from './ai/provider.ts';
+import { ProviderError, type AiProvider } from './ai/provider.ts';
 
 const fail = (res: Response, status: number, code: string, message: string) =>
   res.status(status).json({ success: false, errors: [{ code, path: [], message }] });
@@ -95,6 +95,13 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
   app.use(express.static(fileURLToPath(new URL('../web/', import.meta.url)), { dotfiles: 'deny' }));
   app.use((_req, res) => fail(res, 404, 'not_found', 'Không có endpoint này.'));
   const errors: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
+    if (error instanceof ProviderError) {
+      if (error.code === 'timeout')
+        return fail(res, 504, 'provider_timeout', 'AI phản hồi quá chậm. Bạn có thể thử lại sau.');
+      if (error.code === 'invalid_response')
+        return fail(res, 502, 'provider_invalid_response', 'Không thể dùng kết quả từ AI. Hãy diễn đạt lại hoặc nhập từng trường.');
+      return fail(res, 503, 'provider_unavailable', 'Hiện không thể dùng AI. Bạn có thể nhập từng trường hoặc thử lại sau.');
+    }
     const type = (error as { type?: string } | null)?.type;
     if (type === 'entity.too.large') return fail(res, 413, 'payload_too_large', 'Nội dung vượt 100 KB.');
     if (type === 'entity.parse.failed') return fail(res, 400, 'invalid_json', 'Nội dung JSON không hợp lệ.');

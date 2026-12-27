@@ -34,6 +34,7 @@ test('PDF never reaches the converter for mismatched/invalid facts or boundary v
   let calls=0;
   await serve(async()=>{calls++;return fixture;},async(post,base)=>{
     for(const [body,status,code] of [[{},400,'invalid_export_request'],
+      [{...envelope,outputPath:'../other.pdf'},400,'invalid_export_request'],
       [{...envelope,facts:{}},422,'required'],[{...envelope,facts_digest:'0'.repeat(64)},409,'draft_mismatch'],
       [{...envelope,template_version:'old'},409,'draft_mismatch'],[{...envelope,approved:true},400,'invalid_export_request']]) {
       const res=await post(body); assert.equal(res.status,status); assert.equal((await res.json()).errors[0].code,code);
