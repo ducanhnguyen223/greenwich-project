@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { previewAgreement } from './agreement-draft.ts';
 import { validateAgreementInput } from './agreement-input.ts';
 
-const scope = z.strictObject({workspaceId:z.string().trim().min(1), ownerId:z.string().trim().min(1)});
+const identityId = z.string().min(1).refine(id => id === id.trim());
+const scope = z.strictObject({workspaceId:identityId, ownerId:identityId});
 const reference = z.strictObject({caseId:z.string().uuid(), version:z.number().int().positive()});
 type Ref = z.infer<typeof reference>;
 type Scope = z.infer<typeof scope>;

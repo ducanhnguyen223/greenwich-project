@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { agreementCases } from '../src/agreement-cases.ts';
+import { createAgreementExport } from '../src/handover-docx.ts';
 import { run, sampleConfirmation } from '../examples/agreement-demo.mjs';
 
 const identity={workspaceId:'sample',ownerId:'one'};
@@ -52,6 +53,45 @@ test('isolate both owner and workspace, reject stale and concurrent writes',asyn
   assert.equal(writes.filter(w=>w.status==='fulfilled').length,1);
   await assert.rejects(cases.save(facts,facts_digest,ref),/unavailable_version/);
   assert.deepEqual(rows.map(v=>v.version),[1,2]);
+});
+
+test('reject padded identity IDs rather than resolving them to another scope',()=>{
+  const {db}=fixture();
+  for (const change of [{ownerId:' one'},{workspaceId:'sample '}])
+    assert.throws(()=>agreementCases(db,{...identity,...change}),{name:'ZodError'});
+});
+
+test('CLI: a foreign case fails before displaying facts or requesting review',async t=>{
+  const {cases,db}=fixture();
+  const {caseId}=await cases.save(facts,facts_digest);
+  const unexpected=()=>assert.fail('foreign case reached the CLI');
+  t.mock.method(console,'log',unexpected);
+  t.mock.method(console,'table',unexpected);
+  for (const change of [{ownerId:'two'},{workspaceId:'other'}]) {
+    const other=agreementCases(db,{...identity,...change});
+    await assert.rejects(run({question:unexpected},other,caseId),/unavailable_case/);
+  }
+});
+
+test('identical saved agreements require independent review before export',async()=>{
+  const {cases}=fixture();
+  async function openDraft() {
+    const {caseId}=await cases.save(facts,facts_digest);
+    const saved=await cases.open(caseId);
+    const session=createAgreementExport(()=>assert.fail('unexpected PDF conversion'));
+    const view=await session.generate(saved.facts,saved.facts_digest);
+    assert.equal(view.status,'review_required');
+    return {caseId,session,view};
+  }
+  const a=await openDraft(), b=await openDraft();
+  assert.notEqual(a.caseId,b.caseId);
+  assert.deepEqual(a.view.draft,b.view.draft);
+  assert.notEqual(a.view.revision,b.view.revision);
+  assert.equal(a.session.acknowledge(a.view),true);
+  assert.equal(b.session.acknowledge(a.view),false);
+  assert.equal((await b.session.exportFiles(b.view)).code,'review_required');
+  assert.equal(b.session.acknowledge(b.view),true);
+  assert.equal((await b.session.exportFiles(a.view)).code,'review_required');
 });
 
 test('CLI: opt in, reopen, edit one field, preserve the original and rotate review code',async t=>{
