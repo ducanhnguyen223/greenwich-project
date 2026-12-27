@@ -8,6 +8,41 @@ const details:Record<string,string>={
   'mã tài sản':'asset_id','số sê-ri':'serial','sê-ri':'serial','serial':'serial','tình trạng':'condition'
 };
 
+// Keep row references local. Only send the provider the clauses the user just wrote.
+export function deviceClauses(message:string, previous:Record<string,string|undefined>, rows:number, field:string) {
+  const clauses=new Map<string,string>();
+  const ordinals=['nhất','hai','ba','tư','năm','sáu','bảy','tám','chín','mười'];
+  const focused=field.startsWith('items.') ? field.slice(0,field.lastIndexOf('.')+1) : undefined;
+  const prefixes=Array.from({length:rows},(_,i)=>'items.'+i+'.');
+  let row=focused ?? (rows===1 ? 'items.0.' : undefined);
+  for (const part of message.split(/\s*[,;\n]\s*|\.(?:\s+|$)|\s+và\s+/iu)) {
+    if (!part) continue;
+    const attr=/(?:^|\s)(?:mã(?: tài sản)?|số sê-ri|serial|sê-ri|s\/n|tình trạng|phụ kiện|ngoại quan)(?=[:\s])/iu.exec(part);
+    const head=part.slice(0,attr?.index).trim().replace(/:$/u,'').toLowerCase();
+    const suffix=attr ? part.slice(attr.index).toLowerCase() : '';
+    const refs=new Set<string>();
+    for (const prefix of prefixes) {
+      for (const k of ['name','asset_id']) {
+        const v=previous[prefix+k]?.toLowerCase();
+        if (v && (' '+head+' ').includes(' '+v+' ')) refs.add(prefix);
+        if (v && suffix.includes(' của '+v)) refs.add(prefix);
+      }
+    }
+    const ordinal=/(?:^|\s)(?:máy|thiết bị|dòng)\s+(?:(?:thứ|số)\s+)?(\d+|nhất|hai|ba|tư|năm|sáu|bảy|tám|chín|mười)(?=[:\s]|$)/giu;
+    for (const m of part.toLowerCase().matchAll(ordinal)) {
+      const index=/^\d+$/u.test(m[1]) ? Number(m[1])-1 : ordinals.indexOf(m[1]);
+      if (!prefixes[index]) return;
+      refs.add(prefixes[index]);
+    }
+    if (refs.size>1 || ((refs.size || attr) && /(?:^|\s)(?:hoặc|hay|không phải|chưa rõ)(?:\s|$)/iu.test(part))) return;
+    if (refs.size) row=[...refs][0];
+    else if (/(?:^|\s)(?:máy|thiết bị|dòng) (?:thứ |khác|cuối|đầu|số )/iu.test(head)
+      || (rows>1 && attr && head && !/^(?:sửa|đổi|cập nhật)$/iu.test(head))) return;
+    if (row) clauses.set(row,[clauses.get(row),part].filter(Boolean).join(', '));
+  }
+  return clauses;
+}
+
 export function messageFacts(message:string, field:string|undefined, row:string|undefined) {
   const found:Record<string,string>={};
   const ambiguous=new Set<string>();

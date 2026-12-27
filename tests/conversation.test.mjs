@@ -12,6 +12,47 @@ const answers={'items.0.name':'Orion E17'};
 const device={'items.0.asset_id':'TB-99','items.0.serial':'E42','items.0.condition':'mới'};
 const fake=values=>({generate:async()=>JSON.stringify({answers:values})});
 
+test('an explicit device overrides focus; serials must belong to their own clause',async()=>{
+  const answers={'items.0.name':'Orion V2','items.1.name':'Echo V5','items.1.asset_id':'E-5'};
+  const field='items.0.serial';
+  const pair={'items.0.serial':'TX14','items.1.serial':'QA55'};
+  for (const message of ['Máy thứ hai, serial QA55.','Thiết bị 2: serial QA55.','E-5, serial QA55.','Serial QA55 của máy thứ hai.']) {
+    for (const provider of [undefined,fake({'items.1.serial':'QA55'})]) {
+      const result=await intake({answers,field,message},provider);
+      assert.deepEqual(result.answers,{...answers,'items.1.serial':'QA55'});
+    }
+  }
+  const message='Orion V2 serial TX14, Echo V5 serial QA55.';
+  for (const provider of [undefined,fake(pair)]) {
+    const t=await intake({answers,field,message},provider);
+    assert.deepEqual(t.answers,{...answers,...pair});
+  }
+  await assert.rejects(intake({answers,field,message},fake({'items.0.serial':'QA55'})),{code:'invalid_response'});
+  for (const message of ['Máy thứ ba, serial QA55.','Máy thứ hai Orion V2 serial QA55.','Máy thứ hai hoặc thứ nhất, serial QA55.']) {
+    const t=await intake({answers,field,message});
+    assert.deepEqual(t.answers,answers);
+    assert.match(t.question,/thiết bị/u);
+  }
+});
+
+test('append a counted device without replacing the first device or the overall purpose',async()=>{
+  const {answers}=await intake({prompt});
+  const t=await intake({answers,message:'Thêm một chiếc máy in Echo W22 để in chứng từ.'});
+  assert.equal(t.answers['items.1.name'],'máy in Echo W22');
+  assert.equal(t.answers['items.0.name'],'Orion E17');
+  assert.equal(t.answers.purpose,answers.purpose);
+  assert.match(t.question,/dòng 2/);
+  const done=await intake({field:t.field,answers:t.answers,message:'Máy thứ hai, mã tài sản MI2, serial Q1, tình trạng mới.'});
+  assert.equal(done.status,'confirm_facts');
+  assert.deepEqual(done.facts.items.map(i=>i.serial),['E42','Q1']);
+  const request=await intake({answers:done.answers,message:'Bỏ máy thứ nhất.'});
+  assert.equal(request.status,'confirm_removal');
+  assert.deepEqual(request.answers,done.answers);
+  const remove={answers:request.answers,remove:request.remove};
+  assert.deepEqual((await intake({...remove,confirm:false})).facts,done.facts);
+  assert.deepEqual((await intake({...remove,confirm:true})).facts.items,[done.facts.items[1]]);
+});
+
 function choose(t,keep=[]) {
   return intake({answers:t.answers,proposed:t.proposed,pending:t.pending,
     choices:Object.fromEntries(t.conflicts.map(k=>[k,keep.includes(k)?'keep':'change']))});

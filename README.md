@@ -374,6 +374,10 @@ answers for manual entry. For `needs_clarification`, no proposal was applied:
 for handovers, send back `answers`, `proposed` and `choices` mapping every
 conflicting key to "keep" or "change" in one request. Echo any `pending`
 keys until cleared. A free-text correction after confirmation needs no `field`.
+Name the devices or use row numbers, e.g. “Máy thứ hai, serial QA55”.
+Use “Thêm một chiếc máy in Echo” to append a counted item. “Bỏ máy thứ hai”
+returns `confirm_removal`; echo `answers`, `remove` and Boolean `confirm`.
+The last item cannot be removed. Review the complete list before drafting.
 Matching text spans does not prove correct assignment of roles.
 No live provider is enabled by default. See `tests/intake.test.mjs`.
 
