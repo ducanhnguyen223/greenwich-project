@@ -7,7 +7,7 @@ import { checkMembers } from './candidate.ts';
 import { maxHandoverItems } from '../handover-items.ts';
 import { conversationDate, handoverDateSchema } from '../handover-date.ts';
 import { agreementIntake } from './agreement-intake.ts';
-import { deviceClauses, messageFacts } from './handover-message.ts';
+import { deviceClauses, handoverEdit, messageFacts } from './handover-message.ts';
 
 const columns = {
   name: 'tên thiết bị', quantity: 'số lượng (số nguyên)', unit: 'đơn vị tính',
@@ -275,6 +275,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
   const removing = removal.safeParse(body);
   const invalid = { status: 'invalid_input' };
   const pending = new Set<string>();
+  let revision_message:string|undefined;
   let answers: z.infer<typeof partial>;
   if (initial.success) {
     const { prompt } = initial.data;
@@ -377,6 +378,13 @@ export async function intake(body: unknown, provider?: AiProvider) {
       question:'Bạn xác nhận '+labels[field]+' khi có thông tin nhé?'};
     const rows = rowCount(previous);
     if (!rows || (field.startsWith('items.') && Number(field.split('.')[1]) >= rows)) return invalid;
+    const edit=await handoverEdit(message,provider);
+    if(edit && 'error' in edit) return {status:'provider_required',document_type,answers:previous,field,error:edit.error};
+    revision_message=edit?.revision;
+    if(edit && !Object.keys(edit.changes).length){
+      if(revision_message) return {status:'revision_requested',document_type,answers:previous,revision_message};
+      return {status:'unchanged',document_type,answers:previous,error:'Đã giữ nguyên dữ kiện. Không có thay đổi nào được áp dụng.'};
+    }
     const deletion=/^(?:xóa|xoá|bỏ) (?:máy|thiết bị|dòng) (?:thứ |số )?(\d+|nhất|hai|ba)[.!]?$/iu.exec(message);
     if (deletion) {
       const remove=Number(deletion[1]) || ['','nhất','hai','ba'].indexOf(deletion[1].toLowerCase());
@@ -384,11 +392,11 @@ export async function intake(body: unknown, provider?: AiProvider) {
       return {status:'confirm_removal',document_type,answers:previous,remove,
         question:'Bỏ thiết bị dòng '+remove+' ('+(previous['items.'+(remove-1)+'.name']??'chưa có tên')+') khỏi biên bản?'};
     }
-    const intent = explicitIntent(message,field);
-    const start = field === 'loan_start' && previous.loan_duration &&
+    const intent = edit ? undefined : explicitIntent(message,field);
+    const start = !edit && field === 'loan_start' && previous.loan_duration &&
       (handoverDateSchema.safeParse(message).success ? message :
         /^(?:(?:kể |tính )?từ )?((?:khi|ngày|lúc|thời điểm) [^,;?\n]+)$/iu.exec(message)?.[1]);
-    const terms = loanTerms(message,intent || previous.handover_intent,field);
+    const terms = edit ? {} : loanTerms(message,intent || previous.handover_intent,field);
     if (!terms) return {...clarifyDuration(previous),pending:parsed.data.pending};
     const correction = !provider && /^(?:delivering|receiving)_party\.organization$/.test(field)
       ? /^(?:xin )?(?:sửa|đổi) (?:đơn vị|tổ chức|bên) (giao|nhận) thành ([^,.;!?]+)\.?$/iu.exec(message) : null;
@@ -396,11 +404,11 @@ export async function intake(body: unknown, provider?: AiProvider) {
     const replacement = correction && correction[1].toLowerCase()===side ? correction[2].trim() : undefined;
     const add=/^(?:xin |hãy )?(?:thêm|bổ sung) ((?:một|\d+) (?:chiếc|bộ|cái) .+)$/iu.exec(message);
     const extra=add && listedEquipment('Bàn giao '+add[1]);
-    const clauses=deviceClauses(message,previous,rows,field);
-    if (!clauses || (add && !extra) || (!provider && !clauses.size && /(?:serial|sê-ri|mã tài sản|tình trạng)/iu.test(message))) return {status:'needs_input',document_type,answers:previous,
+    const clauses=edit ? new Map<string,string>() : deviceClauses(message,previous,rows,field);
+    if (!clauses || (add && !extra) || (!edit && !provider && !clauses.size && /(?:serial|sê-ri|mã tài sản|tình trạng)/iu.test(message))) return {status:'needs_input',document_type,answers:previous,
       pending:parsed.data.pending,field:field||'items.0.name',
       question:'Bạn nói rõ tên hoặc số dòng của thiết bị nhé. Nếu thêm mới, hãy nêu số lượng và tên máy.'};
-    const local=messageFacts(message,field,undefined);
+    const local=edit?.changes ?? messageFacts(message,field,undefined);
     if (extra) {
       const offset=Object.keys(previous).some(k=>k.startsWith('items.')) ? rows : 0;
       if (offset+rowCount(extra.answers)>maxHandoverItems) return invalid;
@@ -421,7 +429,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
       return { status: 'provider_required', document_type, answers: previous, field };
     const parsedLocal=partial.safeParse(local);
     if (!parsedLocal.success) return invalid;
-    const changes=provider && !extra ? await extractReply(message, field, provider,clauses) : parsedLocal.data;
+    const changes=provider && !extra && !edit ? await extractReply(message, field, provider,clauses) : parsedLocal.data;
     if (changes.handover_date) changes.handover_date=conversationDate(changes.handover_date);
     if (provider && same && !changes['receiving_party.organization'] && local['receiving_party.organization'])
       changes['receiving_party.organization']=local['receiving_party.organization'];
@@ -474,7 +482,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
       const key = conflicts[0];
       return {
         status: 'needs_clarification', document_type, field: key, answers: previous, proposed: changes,
-        conflicts, pending:[...pending], question: conflicts.includes('handover_intent')
+        conflicts, pending:[...pending], revision_message, question: conflicts.includes('handover_intent')
           ? 'Bạn muốn đổi hình thức bàn giao? Kiểm tra các thay đổi đi kèm. Thời hạn mượn chỉ áp dụng nếu chọn cho mượn.'
           : 'Bạn muốn giữ hay thay đổi ' + labels[key] + '?'
       };
@@ -483,6 +491,12 @@ export async function intake(body: unknown, provider?: AiProvider) {
     for (const k of Object.keys(changes)) pending.delete(k);
   }
 
+  const result=collectFacts(answers,pending);
+  return revision_message ? {...result,revision_message} : result;
+}
+
+function collectFacts(answers:z.infer<typeof partial>,pending:Set<string>){
+  const invalid={status:'invalid_input'};
   for (const field of pending) return {status:'needs_input',document_type,field,answers,pending:[...pending],
     question:'Bạn kiểm tra lại '+labels[field]+' giúp mình nhé? Giá trị vừa gửi chưa hợp lệ.'};
   if (answers.handover_date) answers.handover_date=conversationDate(answers.handover_date);

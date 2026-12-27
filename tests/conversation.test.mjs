@@ -58,6 +58,66 @@ function choose(t,keep=[]) {
     choices:Object.fromEntries(t.conflicts.map(k=>[k,keep.includes(k)?'keep':'change']))});
 }
 
+test('apply only affirmative corrections and separate writing instructions from facts',async()=>{
+  const {answers}=await intake({prompt});
+  const wrong=fake({'delivering_party.name':'Mai','receiving_party.name':'An'});
+  const t=await intake({answers,message:'Đừng đổi người giao thành Mai, chỉ đổi người nhận thành An.'},wrong);
+  assert.deepEqual(t.proposed,{'receiving_party.name':'An'});
+  const next=await choose(t);
+  assert.equal(next.facts.delivering_party.name,'Trần Mẫu Bình');
+  assert.equal(next.facts.receiving_party.name,'An');
+  for(const message of [
+    'Đổi địa điểm thành Phòng C và viết lại phần mở đầu trang trọng hơn.',
+    'Bạn viết lại phần mở đầu trang trọng hơn, giữ nguyên ngày và chuyển địa điểm sang Phòng C nhé.'
+  ]){
+    const r=await intake({answers:next.answers,message});
+    assert.deepEqual(r.proposed,{place:'Phòng C'});
+    assert.equal(r.revision_message,'Viết lại phần mở đầu trang trọng hơn');
+    const resolved=await choose(r);
+    assert.deepEqual(resolved.facts,{...next.facts,place:'Phòng C'});
+  }
+});
+
+test('an explicit date correction cannot also answer the open loan-start question',async()=>{
+  const loan={...answers,handover_intent:'temporary_loan',loan_duration:'3 tháng'};
+  const t=await intake({answers:loan,field:'loan_start',message:'Ngày bàn giao thành 12/03/2027.'});
+  assert.deepEqual(t.answers,{...loan,handover_date:'2027-03-12'});
+  assert.equal(t.field,'loan_start');
+});
+
+test('a request to leave facts alone cannot be turned into changes or an obligation',async()=>{
+  const {answers}=await intake({prompt});
+  const never={generate:async()=>assert.fail('unnecessary model call')};
+  for(const message of ['Không đổi địa điểm thành Phòng C.', 'Đừng đổi người nhận thành An.',
+    'Tôi không cần sửa tên người nhận thành An.', 'Giữ nguyên địa điểm, đổi địa điểm thành Phòng C.', 'Đổi người giao thành An hoặc Bình.',
+    'Đổi địa điểm thành Phòng C và bổ sung nghĩa vụ bồi thường.']){
+    const result=await intake({answers,message},never);
+    assert.deepEqual(result.answers,answers);
+    assert.ok(!result.proposed && !result.facts && !result.revision_message);
+  }
+  const edit=await intake({answers,message:'Không đổi địa điểm, chỉ viết gọn hơn.'},never);
+  assert.equal(edit.status,'revision_requested');
+  assert.equal(edit.revision_message,'Rút gọn phần mở đầu');
+  assert.equal(edit.facts,undefined);
+});
+
+test('an unfamiliar opening request can select a style but cannot overwrite facts',async()=>{
+  const {answers}=await intake({prompt});
+  const message='Câu mở đầu dài dòng quá, cô đọng lại giúp mình.';
+  const classify=raw=>({generate:async({input})=>{
+    assert.deepEqual(JSON.parse(input),{message});
+    return raw;
+  }});
+  const edit=await intake({answers,message},classify('{"style":"short"}'));
+  assert.equal(edit.revision_message,'Rút gọn phần mở đầu');
+  assert.deepEqual(edit.answers,answers);
+  const unclear=await intake({answers,message},classify('{"style":"unknown"}'));
+  assert.equal(unclear.revision_message,undefined);
+  assert.equal(unclear.facts,undefined);
+  for(const raw of ['{"style":"short","style":"polite"}','{"style":"short","place":"Phòng B"}','{"style":"transfer"}'])
+    await assert.rejects(intake({answers,message},classify(raw)),{code:'invalid_response'});
+});
+
 test('resolve a loan change once, retaining newly supplied terms through the formal draft',async()=>{
   const {answers}=await intake({prompt});
   const message='Đổi sang cho mượn trong 3 tháng kể từ ngày giao máy. Mục đích: quay phim. Trách nhiệm: Trả máy khi hết hạn.';

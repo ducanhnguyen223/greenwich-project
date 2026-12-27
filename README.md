@@ -438,6 +438,14 @@ locally. The source is a fixture, not a warranty or a legal reference.
 The digest detects changes, not consent. The preview requires human review
 and cannot be exported with the original template snapshot.
 
+Send conversational handover edits through `/api/intake` first. For example,
+“Giữ nguyên người giao, đổi người nhận thành An và rút gọn phần mở đầu”
+proposes only the recipient change. Carry `revision_message` separately until
+the user resolves conflicts and confirms the facts; let them drop it. A
+style-only request returns `revision_requested`; a keep-only request returns
+`unchanged`. For unfamiliar opening requests the provider can select a
+supported style or abstain, not write facts. Clear the request after success.
+
 For formal handovers, POST a validated snapshot and a Vietnamese instruction
 as {snapshot,message} to /api/handovers/revisions. “Viết lại cho lịch sự hơn”
 and “Rút gọn phần mở đầu” change the opening locally. With a provider,
