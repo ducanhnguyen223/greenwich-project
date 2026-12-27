@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { validateAgreementInput } from '../agreement-input.ts';
-import { handoverTextSchema as text } from '../handover-text.ts';
+import { handoverDateSchema } from '../handover-date.ts';
+import { handoverTextSchema as text, omitPending, pendingIdentity } from '../handover-text.ts';
 import { checkMembers } from './candidate.ts';
 import { ProviderError, type AiProvider } from './provider.ts';
 
@@ -15,7 +16,7 @@ const row = ['milestones.0.id','milestones.0.title','milestones.0.due_date',
 const field = z.enum([...scalar,...Array.from({length:30},(_,i)=>row.map(k=>k.replace('.0.','.'+i+'.'))).flat()]);
 const values = z.partialRecord(field,text);
 const initial = z.strictObject({prompt:text});
-const reply = {document_type:z.literal(document_type),answers:values,field};
+const reply = {document_type:z.literal(document_type),answers:values.transform(omitPending),field};
 const manual = z.strictObject({...reply,answer:text});
 const followUp = z.strictObject({...reply,message:text});
 type Answers = z.infer<typeof values>;
@@ -63,6 +64,24 @@ async function extract(message:string, requested:string|undefined, provider?:AiP
       }
     } catch { throw new ProviderError('invalid_response'); }
   }
+  if (!provider && !requested) {
+    // Only an explicit, unique label is evidence for a party or a date.
+    const clauses=message.normalize('NFC').split(/[;\n]+|\.(?=\s|$)/u).map(s=>s.trim());
+    const labels:Record<string,string>={
+      'bên cung cấp':'provider.legal_name','bên thuê':'customer.legal_name',
+      'ngày hiệu lực':'effective_date','ngày kết thúc':'end_date'
+    };
+    const seen=new Set<string>();
+    for (const clause of clauses) {
+      const [label,value,...extra]=clause.split(/\s*:\s*/u);
+      const key=Object.hasOwn(labels,label.toLowerCase()) && labels[label.toLowerCase()];
+      if (!key) continue;
+      if (seen.has(key)) delete changes[key];
+      else if (value && !extra.length && (key.endsWith('_date') ? handoverDateSchema.safeParse(value).success :
+        !/[,?]|\s(?:hoặc|hay)\s/iu.test(value))) changes[key]=value;
+      seen.add(key);
+    }
+  }
   // Only a labelled total, not an isolated amount or an instalment.
   const fees = [...message.matchAll(/(?:^|[.,;]\s*)phí(?: dịch vụ)?(?: là|:)?\s+(\d+(?:\s+triệu)?)\s+(đồng|VND)(?=[.,;\s]|$)/giu)];
   const fee = fees[0];
@@ -71,9 +90,15 @@ async function extract(message:string, requested:string|undefined, provider?:AiP
   } else if (fee) {
     changes['fee.amount']=normalize('fee.amount',fee[1]);
     changes['fee.currency']='VND';
+    if (!provider) {
+      const suffix=message.slice(fee.index!+fee[0].length);
+      const vat=/^\s*,\s*((?:đã|chưa) (?:bao )?gồm (?:thuế|VAT)|không áp dụng thuế)\s*(?:[.;]|$)/iu.exec(suffix);
+      if (vat && [...message.matchAll(/thuế|VAT/giu)].length===1)
+        changes['fee.vat_treatment']=normalize('fee.vat_treatment',vat[1]);
+    }
   }
   if (requested && !provider && !fee) changes[requested]=normalize(requested,message);
-  return changes;
+  return omitPending(changes);
 }
 
 function assemble(answers:Answers) {
@@ -100,11 +125,15 @@ export async function agreementIntake(input:unknown,provider?:AiProvider) {
   if (first.success) answers=await extract(first.data.prompt,undefined,provider);
   else if (direct.success) {
     const {answers:previous,field,answer}=direct.data;
+    if (pendingIdentity(field,answer)) return {status:'needs_input',document_type,answers:previous,field,
+      question:'Bạn cho biết tên chính xác khi đã xác định nhé?'};
     answers={...previous,[field]:normalize(field,answer)};
   } else {
     const next=followUp.safeParse(input);
     if (!next.success) return {status:'invalid_input'};
     const {answers:previous,field:requested,message}=next.data;
+    if (pendingIdentity(requested,message)) return {status:'needs_input',document_type,answers:previous,field:requested,
+      question:'Bạn cho biết tên chính xác khi đã xác định nhé?'};
     const proposed=await extract(message,requested,provider);
     const conflicts=Object.keys(proposed).filter(k=>previous[k] && previous[k]!==proposed[k]);
     if (conflicts.length) return {status:'needs_clarification',document_type,answers:previous,

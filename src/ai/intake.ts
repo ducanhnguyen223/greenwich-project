@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { handoverTextSchema as text } from '../handover-text.ts';
+import { handoverTextSchema as text, omitPending, pendingIdentity } from '../handover-text.ts';
 import { handoverIntentLabels, handoverIntentSchema } from '../handover-intent.ts';
 import { validateHandoverInput, checkCopies, validLoanDuration } from '../handover-input.ts';
 import { ProviderError, type AiProvider } from './provider.ts';
@@ -44,7 +44,7 @@ const fields = Object.keys(labels);
 const start = z.strictObject({ prompt: text });
 const partial = z.partialRecord(z.enum(fields), text);
 const document_type = 'device_handover';
-const turn = { document_type: z.literal(document_type).optional(), answers: partial, field: z.enum(fields) };
+const turn = { document_type: z.literal(document_type).optional(), answers: partial.transform(omitPending), field: z.enum(fields) };
 const reply = z.strictObject({ ...turn, answer: text });
 const followUp = z.strictObject({ ...turn, message: text });
 const update = z.strictObject({ answers: partial });
@@ -59,7 +59,34 @@ function rowCount(answers: z.infer<typeof partial>) {
   return Math.max(...indices) + 1 === indices.size ? indices.size : 0;
 }
 
-// shortcut: offline demo recognises a single explicitly described allocation, not general Vietnamese.
+// Accept only a complete counted list. Do not keep a partial parse as a single device.
+function listedEquipment(prompt:string) {
+  const sentences=prompt.normalize('NFC').split(/[.!;\n]+/u).map(s=>s.trim()).filter(Boolean);
+  const list=sentences.filter(s=>!/^(?:người|bên) nhận\b/iu.test(s) || !pendingIdentity('receiving_party.name',s));
+  if (list.length!==1 || sentences.length>2) return;
+  const match=/^(?:nhờ )?(?:(?:lập|làm|viết|soạn) )?(?:(?:biên bản|giấy) )?bàn giao(?: thiết bị)?\s*:?\s+(.+)$/iu.exec(list[0]);
+  if (!match) return;
+  const [items,purpose,...rest]=match[1].split(/,?\s+(?:dùng\s+)?để\s+/iu);
+  if (rest.length || /(?:^|\s)(?:hoặc|hay|không|chưa|cho|trong|kèm|cùng|mã|tại|ngày|trừ|nếu|nhưng)(?:\s|$)/iu.test(items)) return;
+  if (purpose && /(?:^|\s)(?:một|\d+)\s+(?:chiếc|cái|bộ)\s/iu.test(purpose)) return;
+  const rows=items.split(/\s+và\s+|,\s*/iu);
+  if (rows.length>maxHandoverItems) return;
+  const answers:z.infer<typeof partial>={};
+  for (const [index,row] of rows.entries()) {
+    const parts=row.split(/\s+(?:serial|sê-ri|số sê-ri)\s*:?\s+/iu);
+    const cell=/^(một|\d+)\s+(chiếc|cái|bộ)\s+([\p{L}\p{N}][\p{L}\p{N} -]*)$/iu.exec(parts[0]);
+    if (!cell || / (?:chiếc|cái|bộ|serial) /iu.test(cell[3]) || parts.length>2 ||
+        (parts.length===2 && !/^[\p{L}\p{N}_/-]+$/u.test(parts[1]))) return;
+    const key='items.'+index+'.';
+    answers[key+'quantity']=cell[1];
+    answers[key+'unit']=cell[2];
+    answers[key+'name']=cell[3];
+    if (parts[1]) answers[key+'serial']=parts[1];
+  }
+  if (purpose) answers.purpose=purpose;
+  return {type:rows.length>1?'multiple_items':'device_handover',answers,pendingParty:sentences.length===2};
+}
+
 function offline(prompt: string) {
   prompt = prompt.normalize('NFC');
   if (/hợp đồng|đơn xin/iu.test(prompt)) return { type: 'unsupported', answers: {} };
@@ -124,6 +151,7 @@ async function extract(prompt: string, provider: AiProvider) {
       ' dòng, trả {"type":"multiple_items","answers":{}}. Một loại với số lượng chung vẫn là một dòng. ' +
       'Bàn giao một dòng thiết bị: chọn device_handover dù thiếu thông tin. ' +
       'Trong "cho Công ty X mượn", Công ty X là receiving_party.organization, không phải receiving_party.name. Nếu thiếu người đại diện thì bỏ tên. ' +
+      'Nếu chưa rõ bên nhận, bỏ hẳn khóa chưa biết, không ghi null hay "chưa chốt". Vẫn lấy thiết bị, số lượng và mục đích đã nêu. ' +
       'Loại văn bản khác: unsupported. Chưa rõ yêu cầu: unknown. Cả hai trả answers rỗng. ' +
       'Ví dụ "Bàn giao một chiếc Máy X cho An để học" → ' +
       '{"type":"device_handover","answers":{"receiving_party.name":"An","items.0.name":"Máy X","items.0.quantity":"một","items.0.unit":"chiếc","purpose":"học"}}. ' +
@@ -239,12 +267,14 @@ export async function intake(body: unknown, provider?: AiProvider) {
   let answers: z.infer<typeof partial>;
   if (initial.success) {
     const { prompt } = initial.data;
-    const result = provider ? await extract(prompt, provider) : offline(prompt);
+    const listed=listedEquipment(prompt);
+    // An explicitly unresolved recipient and fully parsed list need no model guess.
+    const result = provider && !listed?.pendingParty ? await extract(prompt,provider) : listed ?? offline(prompt);
     const rows = result.type === 'multiple_items' && Object.keys(result.answers).length > 0;
     if (result.type !== 'device_handover' && !rows) return { status: result.type };
     const parsed = partial.safeParse(result.answers);
     if (!parsed.success) return invalid;
-    answers = parsed.data;
+    answers = omitPending(parsed.data);
     const intent = explicitIntent(prompt);
     if (intent) answers.handover_intent = intent;
     delete answers.loan_duration;
@@ -268,10 +298,13 @@ export async function intake(body: unknown, provider?: AiProvider) {
       question:'Mình chưa xác định chắc '+labels[result.ask]+'. Bạn xác nhận giúp mình nhé?'
     };
   } else if (next.success) {
-    answers = { ...next.data.answers, [next.data.field]: next.data.answer };
-    const old = next.data.answers.handover_intent;
-    if (next.data.field === 'handover_intent' && old && old !== next.data.answer &&
-        handoverIntentSchema.safeParse(next.data.answer).success) {
+    const {field,answer,answers:previous}=next.data;
+    if (pendingIdentity(field,answer)) return {status:'needs_input',document_type,answers:previous,field,
+      question:'Bạn xác nhận '+labels[field]+' khi có thông tin nhé?'};
+    answers = { ...previous, [field]: answer };
+    const old = previous.handover_intent;
+    if (field === 'handover_intent' && old && old !== answer &&
+        handoverIntentSchema.safeParse(answer).success) {
       delete answers.purpose;
       delete answers.responsibilities;
       delete answers.loan_duration;
@@ -281,6 +314,8 @@ export async function intake(body: unknown, provider?: AiProvider) {
     const parsed = followUp.safeParse(body);
     if (!parsed.success) return invalid;
     const { answers: previous, field, message } = parsed.data;
+    if (pendingIdentity(field,message)) return {status:'needs_input',document_type,answers:previous,field,
+      question:'Bạn xác nhận '+labels[field]+' khi có thông tin nhé?'};
     const rows = rowCount(previous);
     if (!rows || (field.startsWith('items.') && Number(field.split('.')[1]) >= rows)) return invalid;
     const intent = explicitIntent(message,field);
@@ -289,9 +324,14 @@ export async function intake(body: unknown, provider?: AiProvider) {
         /^(?:(?:kể |tính )?từ )?((?:khi|ngày|lúc|thời điểm) [^,;?\n]+)$/iu.exec(message)?.[1]);
     const terms = loanTerms(message,intent || previous.handover_intent,field);
     if (!terms) return clarifyDuration(previous);
-    if (!provider && !intent && !start && !('loan_duration' in terms))
+    const correction = !provider && /^(?:delivering|receiving)_party\.organization$/.test(field)
+      ? /^(?:xin )?(?:sửa|đổi) (?:đơn vị|tổ chức|bên) (giao|nhận) thành ([^,.;!?]+)\.?$/iu.exec(message) : null;
+    const side = field.startsWith('delivering_') ? 'giao' : 'nhận';
+    const replacement = correction && correction[1].toLowerCase()===side ? correction[2].trim() : undefined;
+    if (!provider && !replacement && !intent && !start && !('loan_duration' in terms))
       return { status: 'provider_required', document_type, answers: previous, field };
     const changes: z.infer<typeof partial> = provider ? await extractReply(message, field, provider) : {};
+    if (replacement) changes[field]=replacement;
     delete changes.loan_duration;
     delete changes.loan_start;
     if (start) changes.loan_start = start;
@@ -306,6 +346,11 @@ export async function intake(body: unknown, provider?: AiProvider) {
     let invalidField;
     for (const [key,value] of Object.entries(changes)) {
       if (!value) continue;
+      if (pendingIdentity(key,value)) {
+        delete changes[key];
+        if (key===field) invalidField=key;
+        continue;
+      }
       const update = comparable(key,value);
       if (update === undefined) {
         invalidField ??= key;

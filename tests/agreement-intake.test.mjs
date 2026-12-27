@@ -8,6 +8,18 @@ const document_type = 'software_services_agreement';
 const prompt = 'Soạn hợp đồng dịch vụ phần mềm, phí 30 triệu đồng.';
 const fake = answers => ({generate:async()=>JSON.stringify({answers})});
 
+test('offline keeps labelled parties, dates and explicit VAT without inferring a rate',async()=>{
+  const turn=await intake({prompt:'Hợp đồng dịch vụ phần mềm. Bên thuê: Mẫu Nam. Bên cung cấp: Mẫu Bắc. '+
+    'Ngày hiệu lực: 2027-06-01. Ngày kết thúc: 2027-09-01. Phí 15 triệu đồng, chưa bao gồm thuế.'});
+  assert.equal(turn.field,'provider.identifier');
+  assert.deepEqual(turn.answers,{'provider.legal_name':'Mẫu Bắc','customer.legal_name':'Mẫu Nam',
+    effective_date:'2027-06-01',end_date:'2027-09-01','fee.amount':'15000000','fee.currency':'VND','fee.vat_treatment':'excluded'});
+  const uncertain=await intake({prompt:prompt+' Bên thuê: Mẫu A. Bên thuê: Mẫu B. Ngày hiệu lực: 2027-02-30. Có thể đã gồm VAT.'});
+  assert.deepEqual(uncertain.answers,{'fee.amount':'30000000','fee.currency':'VND'});
+  const dotted=await intake({prompt:prompt+' Bên thuê: Công ty Mẫu S.T.'});
+  assert.equal(dotted.answers['customer.legal_name'],'Công ty Mẫu S.T');
+});
+
 test('route explicit requests, distinguish the fee from an advance and ask before changing it',async()=>{
   const first = await intake({prompt:prompt+' Ứng trước 10 triệu đồng.'});
   assert.equal(first.document_type,document_type);
