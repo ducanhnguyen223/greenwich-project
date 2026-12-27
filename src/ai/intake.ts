@@ -7,7 +7,7 @@ import { checkMembers } from './candidate.ts';
 import { maxHandoverItems } from '../handover-items.ts';
 import { conversationDate, handoverDateSchema } from '../handover-date.ts';
 import { agreementIntake } from './agreement-intake.ts';
-import { deviceClauses, handoverEdit, messageFacts } from './handover-message.ts';
+import { deviceClauses, deviceLookup, handoverEdit, messageFacts } from './handover-message.ts';
 
 const columns = {
   name: 'tên thiết bị', quantity: 'số lượng (số nguyên)', unit: 'đơn vị tính',
@@ -378,7 +378,8 @@ export async function intake(body: unknown, provider?: AiProvider) {
       question:'Bạn xác nhận '+labels[field]+' khi có thông tin nhé?'};
     const rows = rowCount(previous);
     if (!rows || (field.startsWith('items.') && Number(field.split('.')[1]) >= rows)) return invalid;
-    const edit=await handoverEdit(message,provider);
+    const lookup=deviceLookup(previous,rows);
+    const edit=await handoverEdit(message,provider,lookup);
     if(edit && 'error' in edit) return {status:'provider_required',document_type,answers:previous,field,error:edit.error};
     revision_message=edit?.revision;
     if(edit && !Object.keys(edit.changes).length){
@@ -404,8 +405,11 @@ export async function intake(body: unknown, provider?: AiProvider) {
     const replacement = correction && correction[1].toLowerCase()===side ? correction[2].trim() : undefined;
     const add=/^(?:xin |hãy )?(?:thêm|bổ sung) ((?:một|\d+) (?:chiếc|bộ|cái) .+)$/iu.exec(message);
     const extra=add && listedEquipment('Bàn giao '+add[1]);
-    const clauses=edit ? new Map<string,string>() : deviceClauses(message,previous,rows,field);
-    if (!clauses || (add && !extra) || (!edit && !provider && !clauses.size && /(?:serial|sê-ri|mã tài sản|tình trạng)/iu.test(message))) return {status:'needs_input',document_type,answers:previous,
+    const clauses=edit || extra ? new Map<string,string>() : deviceClauses(message,lookup,rows,field);
+    const unbound=!edit && !extra && !clauses?.size && /(?:serial|sê-ri|mã tài sản|tình trạng)/iu.test(message);
+    if(!field && (!clauses || unbound))return {status:'unchanged',document_type,answers:previous,
+      error:'Bạn cho biết số dòng hoặc mã tài sản của thiết bị cần sửa nhé.'};
+    if (!clauses || (add && !extra) || (!provider && unbound)) return {status:'needs_input',document_type,answers:previous,
       pending:parsed.data.pending,field:field||'items.0.name',
       question:'Bạn nói rõ tên hoặc số dòng của thiết bị nhé. Nếu thêm mới, hãy nêu số lượng và tên máy.'};
     const local=edit?.changes ?? messageFacts(message,field,undefined);
@@ -433,7 +437,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
     if (changes.handover_date) changes.handover_date=conversationDate(changes.handover_date);
     if (provider && same && !changes['receiving_party.organization'] && local['receiving_party.organization'])
       changes['receiving_party.organization']=local['receiving_party.organization'];
-    if (!extra) for (const [key,value] of Object.entries(changes)) {
+    if (!extra && !edit) for (const [key,value] of Object.entries(changes)) {
       const clause=clauses.get(key.slice(0,key.lastIndexOf('.')+1)) ?? message;
       if (key.endsWith('.serial') || key.endsWith('.asset_id')) {
         const pattern=key.endsWith('.serial') ? /(?:serial|số sê-ri|sê-ri|s\/n)(?:\s*:\s*|\s+(?:là )?)([\p{L}\p{N}._/-]+)/giu
