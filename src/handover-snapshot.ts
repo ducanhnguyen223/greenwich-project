@@ -4,6 +4,7 @@ import {buildHandoverDraft,draftContentDigest,formalHandover,formalTemplate} fro
 import {validateHandoverInput} from './handover-input.ts';
 import {handoverIntentLabels} from './handover-intent.ts';
 import {checkedInspection,previewInspection} from './ai/review.ts';
+import {handoverEdit,revisions} from './ai/handover-message.ts';
 import type {AiProvider} from './ai/provider.ts';
 
 const edit=z.strictObject({id:z.string().uuid(),style:z.enum(['polite','short']).optional(),
@@ -53,11 +54,11 @@ export async function reviseHandover(input:unknown,provider?:AiProvider){
   if(!current.success)return current;
   if(!current.draft.formal)return failure(422,'unsupported_layout','Chỉ sửa bản trình bày hành chính.');
   const changes={...snapshot.edit,id:randomUUID()};
-  const command=message.normalize('NFC').toLowerCase().replace(/[.!]$/u,'').trim();
-  if(/^(?:hãy |giúp tôi )?(?:viết lại|chỉnh|sửa)(?: (?:phần|đoạn|lời) mở đầu)? (?:cho )?(?:lịch sự|trang trọng) hơn$/u.test(command))
-    changes.style='polite';
-  else if(/^(?:hãy )?(?:rút gọn|viết ngắn lại) (?:phần|đoạn|lời) mở đầu$/u.test(command)) changes.style='short';
-  else if(/^(?:thêm|bổ sung) (?:ghi nhận|phần kiểm tra) tình trạng thiết bị$/u.test(command)){
+  const edit=await handoverEdit(message);
+  const command=edit && 'changes' in edit && !Object.keys(edit.changes).length && edit.revision;
+  if(command===revisions.polite) changes.style='polite';
+  else if(command===revisions.short) changes.style='short';
+  else if(command===revisions.inspection){
     if(changes.inspection)return failure(422,'duplicate','Đã có ghi nhận tình trạng trong bản này.');
     if(!provider)return failure(503,'provider_required','Cần chế độ AI để soạn theo nguồn mẫu.');
     const result=await previewInspection(snapshot.facts,snapshot.facts_digest,provider);
