@@ -35,6 +35,72 @@ test('an explicit device overrides focus; serials must belong to their own claus
   }
 });
 
+test('an unknown device cannot borrow the focused row or match a shorter name or ID',async()=>{
+  const answers={'items.0.name':'Orion','items.1.name':'Echo X','items.1.asset_id':'TB-2'};
+  for(const message of ['Serial QA55 của máy khác.', 'Serial QA55 của Echo X2.',
+    'Serial QA55 của TB-20.', 'Serial QA55 của máy thứ tư.', 'Serial QA55 của Echo X hoặc Orion.',
+    'Echo X2, serial QA55.', 'Máy thứ nhất, Echo X2, serial QA55.', 'Máy 1 serial QA55 của máy thứ hai.',
+    'Máy 2, serial QA55 của máy đầu.', 'Serial QA55 của máy thứ hai và máy đầu.',
+    'Serial QA55 của máy thứ hai, serial B của máy khác.']){
+    for(const provider of [undefined,fake({'items.0.serial':'QA55'})]){
+      const t=await intake({answers,field:'items.0.serial',message},provider);
+      assert.deepEqual(t.answers,answers,message);
+      assert.match(t.question,/thiết bị/u);
+      assert.equal(t.proposed,undefined);
+    }
+  }
+  const same={...answers,'items.0.name':'Echo X'};
+  const ambiguous=await intake({answers:same,message:'Serial QA55 của Echo X.'});
+  assert.deepEqual(ambiguous.answers,same);
+  assert.notEqual(ambiguous.field,'items.0.name');
+  const unbound=await intake({answers,message:'Serial QA55.'});
+  assert.equal(unbound.status,'unchanged');
+  assert.match(unbound.error,/thiết bị/);
+  const collision=await intake({answers:{...answers,'items.0.asset_id':'Echo X'},message:'Serial QA55 của Echo X.'});
+  assert.equal(collision.answers['items.0.serial'],undefined);
+  assert.equal(collision.answers['items.1.serial'],undefined);
+  const t=await intake({answers:same,message:'Serial QA55 của TB-2.'});
+  assert.equal(t.answers['items.1.serial'],'QA55');
+  const single={'items.0.name':'Echo X'};
+  for(const message of ['Echo X2 serial QA55.', 'Máy in Echo Plus, serial QA55.', 'Máy 3, serial QA55.']){
+    const result=await intake({answers:single,field:'items.0.serial',message});
+    assert.deepEqual(result.answers,single,message);
+  }
+  const named=await intake({answers:single,message:'Máy Echo X serial QA55.'});
+  assert.equal(named.answers['items.0.serial'],'QA55');
+  const added=await intake({answers:named.answers,message:'Thêm một chiếc máy in Echo X2 serial Q2.'});
+  assert.equal(added.answers['items.0.serial'],'QA55');
+  assert.equal(added.answers['items.1.serial'],'Q2');
+});
+
+test('explicit device edits preserve protected rows and require a conflict choice',async()=>{
+  const {answers}=await intake({prompt});
+  const only=await intake({answers,message:'Đổi serial thành Q3.'});
+  assert.deepEqual(only.proposed,{'items.0.serial':'Q3'});
+  const outside=await intake({answers,message:'Máy 3, serial Q3.'});
+  assert.equal(outside.proposed,undefined);
+  const extra=await intake({answers,message:'Thêm một chiếc máy in Echo X.'});
+  const done=await intake({answers:extra.answers,message:'Máy thứ hai, mã tài sản TB-2, serial Q1, tình trạng mới.'});
+  const previous=done.answers;
+  const never={generate:async()=>assert.fail('explicit edits stay local')};
+  for(const message of ['Đổi serial của máy thứ hai thành QA55, giữ nguyên máy đầu.',
+    'Đừng đổi serial máy đầu thành Q2, chỉ sửa số sê-ri của TB-2 thành QA55.',
+    'Đổi serial máy in Echo X thành QA55.', 'Máy thứ hai, đổi serial thành QA55.']){
+    const t=await intake({answers:previous,field:'items.0.serial',message},never);
+    assert.deepEqual(t.proposed,{'items.1.serial':'QA55'},message);
+    assert.deepEqual(t.conflicts,['items.1.serial']);
+    assert.deepEqual((await choose(t,t.conflicts)).facts,done.facts);
+    assert.deepEqual((await choose(t)).answers,{...previous,'items.1.serial':'QA55'});
+  }
+  for(const message of ['Đổi serial thành QA55.', 'Đổi serial máy thứ ba thành QA55.',
+    'Giữ nguyên máy đầu, đổi serial máy thứ nhất thành QA55.', 'Đổi serial máy thứ hai.',
+    'Đổi serial máy thứ hai thành QA55 hoặc QB66.', 'Đổi serial máy thứ hai thành QA55 và đổi serial máy khác thành Q5.']){
+    const t=await intake({answers:previous,field:'items.0.serial',message},never);
+    assert.deepEqual(t.answers,previous,message);
+    assert.ok(!t.proposed && !t.facts);
+  }
+});
+
 test('append a counted device without replacing the first device or the overall purpose',async()=>{
   const {answers}=await intake({prompt});
   const t=await intake({answers,message:'Thêm một chiếc máy in Echo W22 để in chứng từ.'});

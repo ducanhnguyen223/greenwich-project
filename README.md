@@ -446,6 +446,11 @@ style-only request returns `revision_requested`; a keep-only request returns
 `unchanged`. For unfamiliar opening requests the provider can select a
 supported style or abstain, not write facts. Clear the request after success.
 
+For serial corrections, e.g. “Đổi serial của máy thứ hai thành Q7, giữ
+nguyên máy đầu”, use the current row number, an unambiguous equipment name
+or its asset ID. Do not treat a partial name as a match. When a draft edit
+returns `unchanged`, show the clarification and keep the draft and input.
+
 For formal handovers, POST a validated snapshot and a Vietnamese instruction
 as {snapshot,message} to /api/handovers/revisions. “Viết lại cho lịch sự hơn”
 and “Rút gọn phần mở đầu” change the opening locally. With a provider,

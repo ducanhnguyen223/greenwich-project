@@ -39,8 +39,33 @@ async function openingRequest(message:string,provider:AiProvider){
   throw new ProviderError('invalid_response');
 }
 
+// A reference must identify exactly one row, including when a name collides with an ID.
+export function deviceLookup(previous:Record<string,string|undefined>,rows:number){
+  const ordinals=['nhất','hai','ba','tư','năm','sáu','bảy','tám','chín','mười'];
+  const aliases=new Map<string,string|undefined>();
+  for(let i=0;i<rows;i++){
+    const row='items.'+i+'.';
+    for(const key of ['name','asset_id']){
+      const value=previous[row+key]?.normalize('NFC').toLowerCase();
+      if(!value)continue;
+      for(const alias of [value,'máy '+value,'thiết bị '+value]){
+        aliases.set(alias,aliases.has(alias) && aliases.get(alias)!==row ? undefined : row);
+      }
+    }
+  }
+  return (reference?:string)=>{
+    if(reference===undefined)return rows===1 ? 'items.0.' : undefined;
+    const ref=reference.normalize('NFC').trim().toLowerCase();
+    const number=/^(?:máy|thiết bị|dòng) (?:(?:thứ|số) )?(\d+|nhất|hai|ba|tư|năm|sáu|bảy|tám|chín|mười|đầu(?: tiên)?)$/u.exec(ref)?.[1];
+    if(!number)return aliases.get(ref);
+    const index=number.startsWith('đầu')?0:/^\d+$/u.test(number)?Number(number)-1:ordinals.indexOf(number);
+    const row='items.'+index+'.';
+    if(index>=0 && index<rows && (!aliases.has(ref)||aliases.get(ref)===row))return row;
+  };
+}
+
 // Never let an extractor reinterpret a quoted example in a "don't change" instruction.
-export async function handoverEdit(message:string,provider?:AiProvider) {
+export async function handoverEdit(message:string,provider?:AiProvider,lookup?:ReturnType<typeof deviceLookup>) {
   const changes:Record<string,string>={};
   const keep=new Set<string>();
   let revision:string|undefined;
@@ -48,13 +73,34 @@ export async function handoverEdit(message:string,provider?:AiProvider) {
     .split(/\s*[,;\n]\s*|\.\s+|\s+(?:và|nhưng|rồi)\s+/iu);
   const unclear={error:'Mình chưa tách được phần cần giữ và phần cần sửa. Bạn nêu rõ từng thay đổi nhé.'};
   let unknown=false;
-  for(const part of parts){
+  const serial=/^(?:đổi|sửa|cập nhật|thay đổi) (?:serial|(?:số )?sê-ri)(?: |$)/iu;
+  const specify={error:'Bạn cho biết số dòng hoặc mã tài sản của thiết bị cần sửa nhé.'};
+  let subject:string|undefined;
+  for(const [i,part] of parts.entries()){
     const line=part.trim().replace(/^(?:bạn |xin |hãy |giúp tôi |giúp mình |chỉ )+/iu,'');
     const guard=/^(?:giữ nguyên|(?:đừng|không(?: cần)?) (?:đổi|sửa|thay đổi|chuyển)) (.+)$/iu.exec(line);
     if(guard){
       const label=guard[1].toLowerCase().replace(/^tên /u,'').split(/ (?:thành|sang) /u)[0];
-      if(!Object.hasOwn(targets,label)) return unclear;
-      keep.add(targets[label]);
+      if(Object.hasOwn(targets,label))keep.add(targets[label]);
+      else{
+        const row=lookup?.(label.replace(/^(?:serial|(?:số )?sê-ri) (?:của )?/u,''));
+        if(!row)return unclear;
+        keep.add(row+'serial');
+      }
+      continue;
+    }
+    if(serial.test(parts[i+1]??'')){
+      subject=lookup?.(line);
+      if(subject)continue;
+    }
+    if(serial.test(line)){
+      const [ref,value,...extra]=line.replace(serial,'').replace(/^của /iu,'').split(/(?:^| )(?:thành|sang) /iu);
+      const row=ref?lookup?.(ref):subject ?? lookup?.();
+      if(!row || (subject && subject!==row))return specify;
+      if(extra.length || changes[row+'serial'] || !value || !/^[\p{L}\p{N}][\p{L}\p{N}._/-]*$/u.test(value))
+        return {error:'Bạn cho biết một số sê-ri mới cho thiết bị này nhé.'};
+      changes[row+'serial']=value;
+      subject=undefined;
       continue;
     }
     const change=/^(?:(?:đổi|thay đổi|sửa|chuyển|cập nhật) )?(?:tên )?(người giao|người nhận|địa điểm|ngày(?: bàn giao)?|số biên bản) (?:thành|sang) (.+)$/iu.exec(line);
@@ -90,37 +136,31 @@ export async function handoverEdit(message:string,provider?:AiProvider) {
 }
 
 // Keep row references local. Only send the provider the clauses the user just wrote.
-export function deviceClauses(message:string, previous:Record<string,string|undefined>, rows:number, field:string) {
+export function deviceClauses(message:string, lookup:ReturnType<typeof deviceLookup>, rows:number, field:string) {
   const clauses=new Map<string,string>();
-  const ordinals=['nhất','hai','ba','tư','năm','sáu','bảy','tám','chín','mười'];
   const focused=field.startsWith('items.') ? field.slice(0,field.lastIndexOf('.')+1) : undefined;
-  const prefixes=Array.from({length:rows},(_,i)=>'items.'+i+'.');
-  let row=focused ?? (rows===1 ? 'items.0.' : undefined);
+  let row=focused ?? lookup();
+  let subject:string|undefined;
+  let unresolved=false;
   for (const part of message.split(/\s*[,;\n]\s*|\.(?:\s+|$)|\s+và\s+/iu)) {
     if (!part) continue;
     const attr=/(?:^|\s)(?:mã(?: tài sản)?|số sê-ri|serial|sê-ri|s\/n|tình trạng|phụ kiện|ngoại quan)(?=[:\s])/iu.exec(part);
     const head=part.slice(0,attr?.index).trim().replace(/:$/u,'').toLowerCase();
-    const suffix=attr ? part.slice(attr.index).toLowerCase() : '';
-    const refs=new Set<string>();
-    for (const prefix of prefixes) {
-      for (const k of ['name','asset_id']) {
-        const v=previous[prefix+k]?.toLowerCase();
-        if (v && (' '+head+' ').includes(' '+v+' ')) refs.add(prefix);
-        if (v && suffix.includes(' của '+v)) refs.add(prefix);
-      }
-    }
-    const ordinal=/(?:^|\s)(?:máy|thiết bị|dòng)\s+(?:(?:thứ|số)\s+)?(\d+|nhất|hai|ba|tư|năm|sáu|bảy|tám|chín|mười)(?=[:\s]|$)/giu;
-    for (const m of part.toLowerCase().matchAll(ordinal)) {
-      const index=/^\d+$/u.test(m[1]) ? Number(m[1])-1 : ordinals.indexOf(m[1]);
-      if (!prefixes[index]) return;
-      refs.add(prefixes[index]);
-    }
-    if (refs.size>1 || ((refs.size || attr) && /(?:^|\s)(?:hoặc|hay|không phải|chưa rõ)(?:\s|$)/iu.test(part))) return;
-    if (refs.size) row=[...refs][0];
-    else if (/(?:^|\s)(?:máy|thiết bị|dòng) (?:thứ |khác|cuối|đầu|số )/iu.test(head)
-      || (rows>1 && attr && head && !/^(?:sửa|đổi|cập nhật)$/iu.test(head))) return;
+    const suffix=attr ? /^(?:serial|(?:số )?sê-ri|s\/n|mã(?: tài sản)?)(?=[:\s]).*? của (.+)$/iu.exec(part.slice(attr.index).trim())?.[1] : undefined;
+    const before=lookup(head);
+    const after=suffix && lookup(suffix);
+    if(suffix && !after)return;
+    if(new Set([subject,before,after].filter(Boolean)).size>1)return;
+    if ((before || attr) && /(?:^|\s)(?:hoặc|hay|không phải|chưa rõ)(?:\s|$)/iu.test(part)) return;
+    if (before || after) row=before || after;
+    else if ((unresolved && attr) || /(?:^|\s)(?:máy|thiết bị|dòng) (?:thứ |khác|cuối|đầu|số |\d)/iu.test(head)
+      || (attr && head && !/^(?:sửa|đổi|cập nhật)$/iu.test(head))) return;
+    subject=attr ? undefined : before;
+    unresolved=!attr && !before && (rows>1 || /^(?:máy|thiết bị|dòng) /iu.test(head));
     if (row) clauses.set(row,[clauses.get(row),part].filter(Boolean).join(', '));
   }
+  // “Serial X của máy thứ hai và máy đầu” leaves a second target without a value.
+  if(subject && clauses.size>1)return;
   return clauses;
 }
 
