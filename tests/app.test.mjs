@@ -7,6 +7,7 @@ import { request } from 'node:http';
 import { createApp } from '../src/app.ts';
 import { ProviderError } from '../src/ai/provider.ts';
 import { buildHandoverDraft } from '../src/handover-draft.ts';
+import { createHash } from 'node:crypto';
 
 const facts = () => JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
 let server, base;
@@ -66,6 +67,22 @@ test('agreement validation is local, does not infer VAT and cannot validate hand
   await failure(await validate(input,{Origin:'https://example.invalid'}),403,'forbidden_origin');
 });
 
+test('agreement preview is only for the facts explicitly confirmed', async () => {
+  const facts=JSON.parse(readFileSync(new URL('../examples/agreement.valid.json',import.meta.url)));
+  const send=data=>fetch(base+'/api/agreements/drafts',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(data)});
+  const valid=await (await sendAgreement(facts)).json();
+  const facts_digest=createHash('sha256').update(JSON.stringify(valid.data)).digest('hex');
+  const preview=await send({facts,facts_digest});
+  assert.equal(preview.status,200);
+  assert.equal((await preview.json()).draft.facts_digest,facts_digest);
+  assert.equal((await send({facts:{...facts,scope:'Phạm vi khác'},facts_digest})).status,409);
+  assert.equal((await send({})).status,422);
+  function sendAgreement(input) {
+    return fetch(base+'/api/agreements/validate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+  }
+});
+
 test('intake checks size and field paths before calling AI and reports safe provider errors', async t => {
   let calls = 0, problem;
   const intakeProvider = { async generate() {
@@ -80,7 +97,8 @@ test('intake checks size and field paths before calling AI and reports safe prov
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
   });
   await failure(await send({prompt:'á'.repeat(52000)}), 413, 'payload_too_large');
-  for (const body of [{prompt:'x'.repeat(2001)}, {answers:{}, field:'../document', message:'Test'}])
+  for (const body of [{prompt:'x'.repeat(8001)}, {answers:{},field:'place',answer:'x'.repeat(2001)},
+    {answers:{}, field:'../document', message:'Test'}])
     assert.equal((await send(body)).status, 422);
   assert.equal(calls, 0);
 
