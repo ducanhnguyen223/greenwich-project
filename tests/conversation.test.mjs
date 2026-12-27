@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { intake } from '../src/ai/intake.ts';
+import { buildHandoverDraft } from '../src/handover-draft.ts';
 
 const prompt='Soạn biên bản bàn giao số 34/BB-M tại Phòng A ngày 2027-01-05. '+
   'Trường Mẫu Mây cấp cho nhân viên Lê Mẫu Hà một chiếc Orion E17 để dạy học. Hình thức cấp phát nội bộ. '+
@@ -10,6 +11,43 @@ const field='delivering_party.organization';
 const answers={'items.0.name':'Orion E17'};
 const device={'items.0.asset_id':'TB-99','items.0.serial':'E42','items.0.condition':'mới'};
 const fake=values=>({generate:async()=>JSON.stringify({answers:values})});
+
+function choose(t,keep=[]) {
+  return intake({answers:t.answers,proposed:t.proposed,pending:t.pending,
+    choices:Object.fromEntries(t.conflicts.map(k=>[k,keep.includes(k)?'keep':'change']))});
+}
+
+test('resolve a loan change once, retaining newly supplied terms through the formal draft',async()=>{
+  const {answers}=await intake({prompt});
+  const message='Đổi sang cho mượn trong 3 tháng kể từ ngày giao máy. Mục đích: quay phim. Trách nhiệm: Trả máy khi hết hạn.';
+  const t=await intake({answers,field:'place',message});
+  assert.equal(t.status,'needs_clarification');
+  const result=await choose(t);
+  assert.equal(result.status,'confirm_facts');
+  assert.equal(result.facts.purpose,'quay phim');
+  const blocks=buildHandoverDraft(result.facts,true).draft.blocks;
+  assert.ok(blocks.some(b=>b.text?.includes('3 tháng kể từ ngày giao máy')));
+  assert.ok(blocks.some(b=>b.text?.includes('Trả máy khi hết hạn')));
+  assert.deepEqual((await choose(t,t.conflicts)).facts,(await intake({prompt})).facts);
+  assert.equal((await intake({answers,proposed:t.proposed,choices:{}})).status,'invalid_input');
+});
+
+test('a mixed correction keeps the invalid date pending across unrelated answers',async()=>{
+  const {answers}=await intake({prompt});
+  const message='Sửa ngày bàn giao thành 31/2/2027 và địa điểm thành Phòng C.';
+  for (const provider of [undefined,fake({place:'Phòng C',handover_date:'31/2/2027'})]) {
+    const t=await intake({answers,field:'place',message},provider);
+    assert.equal(t.status,'needs_clarification');
+    const r=await choose(t);
+    assert.equal(r.field,'handover_date');
+    assert.equal(r.answers.place,'Phòng C');
+    assert.equal(r.answers.handover_date,answers.handover_date);
+    const later=await intake({answers:r.answers,pending:r.pending,field:r.field,message:'Người nhận: Lê Mẫu Hà.'});
+    assert.equal(later.field,'handover_date');
+    const fixed=await intake({answers:later.answers,pending:later.pending,field:later.field,message:'28/2/2027'});
+    assert.equal((await choose(fixed)).facts.handover_date,'2027-02-28');
+  }
+});
 
 test('Vietnamese dates in prose are normalized after grounding and checked as calendar dates',async()=>{
   const valid=await intake({prompt:prompt.replace('2027-01-05','5/1/2027')});

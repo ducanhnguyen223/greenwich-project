@@ -15,6 +15,8 @@ export function messageFacts(message:string, field:string|undefined, row:string|
     if (found[key] && found[key]!==value) ambiguous.add(key);
     found[key]=value;
   }
+  if (field==='handover_date' && /^(?:\d{4}-\d\d-\d\d|\d{1,2}\/\d{1,2}\/\d{4})$/u.test(message))
+    add(field,message);
   for (const sentence of message.normalize('NFC').split(/[;\n]+|\.(?=\s|$)/u)) {
     const line=sentence.trim();
     if (!line || /\?|(?:^|\s)(?:hoặc|hay|nếu|không phải|chưa rõ)(?:\s|$)/iu.test(line)) continue;
@@ -32,7 +34,8 @@ export function messageFacts(message:string, field:string|undefined, row:string|
         add('responsibilities',terms[1].trim().replace(/\.$/u,''));
       continue;
     }
-    const parts=line.split(/\s*,\s*/u);
+    const parts=line.split(/\s*,\s*|\s+và\s+(?=(?:địa điểm|ngày bàn giao|người giao|người nhận) thành )/iu)
+      .map(part=>part.replace(/^(?:(?:sửa|đổi) )?(địa điểm|ngày bàn giao|người giao|người nhận) thành /iu,'$1: '));
     let party='';
     for (const [i,part] of parts.entries()) {
       const person=/^người (giao|nhận)(?:\s*:\s*|\s+(?:là )?)(.+)$/iu.exec(part);

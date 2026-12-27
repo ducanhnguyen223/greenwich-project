@@ -45,9 +45,12 @@ const fields = Object.keys(labels);
 const start = z.strictObject({ prompt: conversationText });
 const partial = z.partialRecord(z.enum(fields), text);
 const document_type = 'device_handover';
-const turn = { document_type: z.literal(document_type).optional(), answers: partial.transform(omitPending), field: z.enum(fields) };
+const state = { document_type: z.literal(document_type).optional(), answers: partial.transform(omitPending),
+  pending:z.array(z.enum(fields)).max(fields.length).optional() };
+const resolve = z.strictObject({ ...state, proposed:partial, choices:z.partialRecord(z.enum(fields),z.enum(['keep','change'])) });
+const turn = { ...state, field: z.enum(fields) };
 const reply = z.strictObject({ ...turn, answer: text });
-const followUp = z.strictObject({ ...turn, message: conversationText });
+const followUp = z.strictObject({ ...state, field:z.enum(fields).optional(), message: conversationText });
 const update = z.strictObject({ answers: partial });
 const extraction = z.strictObject({
   type: z.enum(['device_handover', 'unknown', 'unsupported', 'multiple_items']),
@@ -266,7 +269,9 @@ export async function intake(body: unknown, provider?: AiProvider) {
   if (body && typeof body === 'object' && 'document_type' in body &&
       body.document_type === 'software_services_agreement') return agreementIntake(body,provider);
   const next = reply.safeParse(body);
+  const resolution = resolve.safeParse(body);
   const invalid = { status: 'invalid_input' };
+  const pending = new Set<string>();
   let answers: z.infer<typeof partial>;
   if (initial.success) {
     const { prompt } = initial.data;
@@ -315,24 +320,49 @@ export async function intake(body: unknown, provider?: AiProvider) {
       status:'needs_input', document_type:'device_handover', answers, field:result.ask,
       question:'Mình chưa xác định chắc '+labels[result.ask]+'. Bạn xác nhận giúp mình nhé?'
     };
-  } else if (next.success) {
-    const {field,answer,answers:previous}=next.data;
-    if (pendingIdentity(field,answer)) return {status:'needs_input',document_type,answers:previous,field,
-      question:'Bạn xác nhận '+labels[field]+' khi có thông tin nhé?'};
-    answers = { ...previous, [field]: answer };
-    const old = previous.handover_intent;
-    if (field === 'handover_intent' && old && old !== answer &&
-        handoverIntentSchema.safeParse(answer).success) {
+  } else if (next.success || resolution.success) {
+    const data=next.success ? next.data : resolution.data!;
+    answers={...data.answers};
+    data.pending?.forEach(k=>pending.add(k));
+    const changes:z.infer<typeof partial>={};
+    if ('answer' in data) {
+      const {field,answer}=data;
+      if (pendingIdentity(field,answer)) return {status:'needs_input',document_type,answers,field,pending:data.pending,
+        question:'Bạn xác nhận '+labels[field]+' khi có thông tin nhé?'};
+      changes[field]=answer;
+    } else {
+      const {choices,proposed}=data;
+      if (!Object.keys(choices).length || Object.keys(choices).some(k=>!answers[k] || !proposed[k])) return invalid;
+      for (const [k,v] of Object.entries(proposed)) {
+        if (!v || pendingIdentity(k,v) || comparable(k,v)===undefined) return invalid;
+        const prior=answers[k] && comparable(k,answers[k]);
+        if (prior!==undefined && prior!==comparable(k,v) && !choices[k]) return invalid;
+        if (choices[k]!=='keep') changes[k]=v;
+      }
+      if (choices.handover_intent==='keep' && answers.handover_intent!=='temporary_loan') {
+        delete changes.loan_duration;
+        delete changes.loan_start;
+      }
+    }
+    // Invalidate only the previous transaction, then apply the entire accepted edit.
+    if (answers.handover_intent && changes.handover_intent && answers.handover_intent!==changes.handover_intent &&
+        handoverIntentSchema.safeParse(changes.handover_intent).success) {
+      const keep='choices' in data ? data.choices : {};
+      if (keep.purpose==='keep') changes.purpose=answers.purpose;
+      if (keep.responsibilities==='keep') changes.responsibilities=answers.responsibilities;
       delete answers.purpose;
       delete answers.responsibilities;
       delete answers.loan_duration;
       delete answers.loan_start;
     }
+    Object.assign(answers,changes);
+    for (const k of Object.keys(changes)) pending.delete(k);
   } else {
     const parsed = followUp.safeParse(body);
     if (!parsed.success) return invalid;
-    const { answers: previous, field, message } = parsed.data;
-    if (pendingIdentity(field,message)) return {status:'needs_input',document_type,answers:previous,field,
+    const { answers: previous, field='', message } = parsed.data;
+    parsed.data.pending?.forEach(k=>pending.add(k));
+    if (pendingIdentity(field,message)) return {status:'needs_input',document_type,answers:previous,field,pending:parsed.data.pending,
       question:'Bạn xác nhận '+labels[field]+' khi có thông tin nhé?'};
     const rows = rowCount(previous);
     if (!rows || (field.startsWith('items.') && Number(field.split('.')[1]) >= rows)) return invalid;
@@ -341,7 +371,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
       (handoverDateSchema.safeParse(message).success ? message :
         /^(?:(?:kể |tính )?từ )?((?:khi|ngày|lúc|thời điểm) [^,;?\n]+)$/iu.exec(message)?.[1]);
     const terms = loanTerms(message,intent || previous.handover_intent,field);
-    if (!terms) return clarifyDuration(previous);
+    if (!terms) return {...clarifyDuration(previous),pending:parsed.data.pending};
     const correction = !provider && /^(?:delivering|receiving)_party\.organization$/.test(field)
       ? /^(?:xin )?(?:sửa|đổi) (?:đơn vị|tổ chức|bên) (giao|nhận) thành ([^,.;!?]+)\.?$/iu.exec(message) : null;
     const side = field.startsWith('delivering_') ? 'giao' : 'nhận';
@@ -382,8 +412,10 @@ export async function intake(body: unknown, provider?: AiProvider) {
       if (key.endsWith('.quantity')) {
         const counts=[...message.matchAll(/(?<![\p{L}\p{N}.,/-])(một|\d+)\s+(?:chiếc|máy|bộ|cái)(?=[\s,;.!]|$)/giu)];
         const count=counts.length===1?counts[0][1]:key===field && /^(?:số lượng\s*:?\s*|là )?(một|\d+)[.!]?$/iu.exec(message)?.[1];
-        if (count!==value) return {status:'needs_input',document_type,answers:previous,field:key,
-          question:'Bạn cho biết riêng '+labels[key]+'?'};
+        if (count!==value) {
+          pending.add(key);
+          delete changes[key];
+        }
       }
     }
     if (replacement) changes[field]=replacement;
@@ -393,40 +425,40 @@ export async function intake(body: unknown, provider?: AiProvider) {
     if (intent) changes.handover_intent = intent;
     Object.assign(changes, terms);
     const conflicts: string[] = [];
-    let invalidField;
     for (const [key,value] of Object.entries(changes)) {
       if (!value) continue;
       if (pendingIdentity(key,value)) {
         delete changes[key];
-        if (key===field) invalidField=key;
+        if (key===field) pending.add(key);
         continue;
       }
       const update = comparable(key,value);
       if (update === undefined) {
-        invalidField ??= key;
+        pending.add(key);
         delete changes[key];
       } else if (previous[key]) {
         const prior = comparable(key,previous[key]);
-        if (prior === update) delete changes[key];
-        else if (prior !== undefined) conflicts.push(key);
+        if (prior === update) {
+          pending.delete(key);
+          if (!(intent && intent!==previous.handover_intent && ['purpose','responsibilities'].includes(key))) delete changes[key];
+        } else if (prior !== undefined) conflicts.push(key);
       }
     }
     if (conflicts.length) {
       const key = conflicts[0];
       return {
         status: 'needs_clarification', document_type, field: key, answers: previous, proposed: changes,
-        conflicts, question: key === 'handover_intent'
-          ? 'Bạn muốn đổi hình thức bàn giao? Nếu đổi, cần xác nhận lại mục đích và trách nhiệm của hai bên.'
+        conflicts, pending:[...pending], question: conflicts.includes('handover_intent')
+          ? 'Bạn muốn đổi hình thức bàn giao? Kiểm tra các thay đổi đi kèm. Thời hạn mượn chỉ áp dụng nếu chọn cho mượn.'
           : 'Bạn muốn giữ hay thay đổi ' + labels[key] + '?'
       };
     }
     answers = { ...previous, ...changes };
-    if (invalidField) {
-      return { status: 'needs_input', document_type, field: invalidField, answers,
-        question: 'Bạn kiểm tra lại '+labels[invalidField]+' giúp mình nhé?' };
-    }
+    for (const k of Object.keys(changes)) pending.delete(k);
   }
 
+  for (const field of pending) return {status:'needs_input',document_type,field,answers,pending:[...pending],
+    question:'Bạn kiểm tra lại '+labels[field]+' giúp mình nhé? Giá trị vừa gửi chưa hợp lệ.'};
   if (answers.handover_date) answers.handover_date=conversationDate(answers.handover_date);
   const count = rowCount(answers);
   if (!count) return invalid;
