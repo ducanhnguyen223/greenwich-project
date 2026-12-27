@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import { handoverDateSchema as date } from './handover-date.ts';
-import { handoverTextSchema as text } from './handover-text.ts';
+import { handoverTextSchema as text, partyIdentity } from './handover-text.ts';
 
 // Parties and fixed VND fee adapted from prototype src/schema.ts at c4d79c1.
 // Keep original spellings; normalize only when comparing identities.
 const key = (s: string) => s.replace(/\p{Default_Ignorable_Code_Point}/gu,'')
   .normalize('NFC').trim().toLocaleUpperCase('vi-VN');
 const company = z.strictObject({
-  legal_name:text, identifier:text, address:text, representative:text, authority:text,
+  legal_name:partyIdentity, identifier:text, address:text, representative:partyIdentity, authority:text,
 });
 const amount = z.number().int().positive().max(1e12);
 const agreement = z.strictObject({

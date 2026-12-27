@@ -100,6 +100,7 @@ export function validateHandoverInput(input: unknown) {
         ? Reflect.get(node, key) : undefined, input);
     let code: keyof typeof messages = 'invalid_value';
     if (issue.code === 'custom' && issue.params?.kind === 'invalid_text') code = 'invalid_text';
+    else if (issue.code === 'custom' && issue.params?.kind === 'pending_identity') code = 'required';
     else if (value === undefined || (typeof value === 'string' && !value.trim())) code = 'required';
     else if (issue.code === 'invalid_type') code = 'invalid_type';
     else if (path[0] === 'handover_date') code = 'invalid_date';

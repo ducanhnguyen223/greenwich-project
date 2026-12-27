@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { validateAgreementInput } from '../agreement-input.ts';
-import { handoverTextSchema as text } from '../handover-text.ts';
+import { handoverTextSchema as text, omitPending, pendingIdentity } from '../handover-text.ts';
 import { checkMembers } from './candidate.ts';
 import { ProviderError, type AiProvider } from './provider.ts';
 
@@ -15,7 +15,7 @@ const row = ['milestones.0.id','milestones.0.title','milestones.0.due_date',
 const field = z.enum([...scalar,...Array.from({length:30},(_,i)=>row.map(k=>k.replace('.0.','.'+i+'.'))).flat()]);
 const values = z.partialRecord(field,text);
 const initial = z.strictObject({prompt:text});
-const reply = {document_type:z.literal(document_type),answers:values,field};
+const reply = {document_type:z.literal(document_type),answers:values.transform(omitPending),field};
 const manual = z.strictObject({...reply,answer:text});
 const followUp = z.strictObject({...reply,message:text});
 type Answers = z.infer<typeof values>;
@@ -73,7 +73,7 @@ async function extract(message:string, requested:string|undefined, provider?:AiP
     changes['fee.currency']='VND';
   }
   if (requested && !provider && !fee) changes[requested]=normalize(requested,message);
-  return changes;
+  return omitPending(changes);
 }
 
 function assemble(answers:Answers) {
@@ -100,11 +100,15 @@ export async function agreementIntake(input:unknown,provider?:AiProvider) {
   if (first.success) answers=await extract(first.data.prompt,undefined,provider);
   else if (direct.success) {
     const {answers:previous,field,answer}=direct.data;
+    if (pendingIdentity(field,answer)) return {status:'needs_input',document_type,answers:previous,field,
+      question:'Bạn cho biết tên chính xác khi đã xác định nhé?'};
     answers={...previous,[field]:normalize(field,answer)};
   } else {
     const next=followUp.safeParse(input);
     if (!next.success) return {status:'invalid_input'};
     const {answers:previous,field:requested,message}=next.data;
+    if (pendingIdentity(requested,message)) return {status:'needs_input',document_type,answers:previous,field:requested,
+      question:'Bạn cho biết tên chính xác khi đã xác định nhé?'};
     const proposed=await extract(message,requested,provider);
     const conflicts=Object.keys(proposed).filter(k=>previous[k] && previous[k]!==proposed[k]);
     if (conflicts.length) return {status:'needs_clarification',document_type,answers:previous,
