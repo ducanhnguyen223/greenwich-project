@@ -356,6 +356,12 @@ single-field replies. Device updates are limited to the requested cell.
 Matching text spans does not prove correct assignment of roles.
 No live provider is enabled by default. See `tests/intake.test.mjs`.
 
+For injected providers, read `errors[0].code` on failure: 504 `provider_timeout`,
+502 `provider_invalid_response` (unusable output), or 503 `provider_unavailable`
+for other provider failures. Keep the last valid answers on the client. No
+automatic retry. Oversize bodies (413) and invalid field paths (422) are
+rejected before contacting the provider.
+
 Try `Soạn biên bản cho Công ty B mượn 1 chiếc Canon R8 trong 7 ngày.`
 The local intake asks when the seven days start. Keep the returned
 `answers` and send `field: "loan_start"` with `answer: "khi nhận máy"`.

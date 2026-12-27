@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createApp } from '../src/app.ts';
+import { ProviderError } from '../src/ai/provider.ts';
 import { buildHandoverDraft } from '../src/handover-draft.ts';
 
 const facts = () => JSON.parse(readFileSync(new URL('../examples/handover.valid.json', import.meta.url)));
@@ -63,6 +64,39 @@ test('agreement validation is local, does not infer VAT and cannot validate hand
   assert.equal((await post(JSON.stringify(input))).status,422);
   await failure(await validate(input,{'Content-Type':'text/plain'}),415,'unsupported_media_type');
   await failure(await validate(input,{Origin:'https://example.invalid'}),403,'forbidden_origin');
+});
+
+test('intake checks size and field paths before calling AI and reports safe provider errors', async t => {
+  let calls = 0, problem;
+  const intakeProvider = { async generate() {
+    calls++;
+    if (problem) throw problem;
+    return 'PRIVATE-FIXTURE';
+  } };
+  const app = createApp({ intakeProvider }).listen(0, '127.0.0.1');
+  t.after(() => app.close());
+  await once(app, 'listening');
+  const send = body => fetch('http://127.0.0.1:' + app.address().port + '/api/intake', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+  });
+  await failure(await send({prompt:'á'.repeat(52000)}), 413, 'payload_too_large');
+  for (const body of [{prompt:'x'.repeat(2001)}, {answers:{}, field:'../document', message:'Test'}])
+    assert.equal((await send(body)).status, 422);
+  assert.equal(calls, 0);
+
+  for (const [error, status, code] of [
+    [new ProviderError('timeout'), 504, 'provider_timeout'],
+    [new ProviderError('authentication'), 503, 'provider_unavailable'],
+    [new ProviderError('rate_limit'), 503, 'provider_unavailable'],
+    [null, 502, 'provider_invalid_response'],
+    [new Error('PRIVATE-FIXTURE'), 500, 'internal_error']
+  ]) {
+    problem = error;
+    const before = calls;
+    const result = await failure(await send({prompt:'Bàn giao máy PRIVATE-FIXTURE'}), status, code);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE-FIXTURE|authentication|rate_limit|stack/);
+    assert.equal(calls, before + 1);
+  }
 });
 
 test('returns 422 field feedback for missing facts and does not create defaults', async () => {
