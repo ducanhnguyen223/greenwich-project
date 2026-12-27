@@ -36,6 +36,7 @@ export function handoverLayout(unit:string, number:string, sender:string, recipi
 }
 
 export type DraftContent = {document_type:string; mode:string; generation_kind:string;
+  revision_id?:string; source_digest?:string;
   formal?: ReturnType<typeof handoverLayout>;
   signers?: [string,string][];
   template_version:string; facts_digest:string; title:string; notice:string; blocks:DraftBlock[]};
@@ -47,6 +48,7 @@ export function draftContentDigest(draft: DraftContent) {
     draft.blocks.map(block=>block.kind==='table'
       ? [block.kind,block.headers,block.rows] : [block.kind,block.text])];
   const f = draft.formal;
+  if (draft.revision_id) content.push(JSON.stringify([draft.revision_id,draft.source_digest]));
   if (draft.signers) content.push(JSON.stringify(draft.signers));
   const reviewed = f ? [...content, f.national, f.motto, f.number, f.signatures, f.unit, f.subject] : content;
   return createHash('sha256').update(JSON.stringify(reviewed)).digest('hex');
@@ -54,7 +56,7 @@ export function draftContentDigest(draft: DraftContent) {
 
 export const formalTemplate='handover-formal-v1';
 
-export function formalHandover(facts:HandoverFacts,notes:string[]) {
+export function formalHandover(facts:HandoverFacts,notes:string[],style?:'polite'|'short') {
   const [year, month, day] = facts.handover_date.split('-');
   const { delivering_party: from, receiving_party: to } = facts;
   const details = handoverDetails(facts);
@@ -65,8 +67,12 @@ export function formalHandover(facts:HandoverFacts,notes:string[]) {
     {kind:'paragraph', text:'Đơn vị: ' + sentence(person.organization)},
     ...details.party(person)
   ];
+  const time=facts.handover_time ? 'vào lúc '+details.time+', ' : '';
+  const where=`ngày ${day} tháng ${month} năm ${year}, tại ${facts.place}`;
+  const opening=style==='short' ? `Ngày ${day}/${month}/${year}, ${time}tại ${facts.place}, hai bên gồm:`
+    : 'Hôm nay, '+time+where+(style==='polite'?', các bên có tên sau đây cùng lập biên bản bàn giao thiết bị:':', chúng tôi gồm:');
   const blocks: DraftBlock[] = [
-    {kind:'paragraph', text:`Hôm nay, ${facts.handover_time ? 'vào lúc '+details.time+', ' : ''}ngày ${day} tháng ${month} năm ${year}, tại ${facts.place}, chúng tôi gồm:`},
+    {kind:'paragraph', text:opening},
     ...party('I. BÊN GIAO', from), ...party('II. BÊN NHẬN', to),
     {kind:'heading', text:'III. NỘI DUNG BÀN GIAO'},
     {kind:'paragraph', text:'Hai bên lập biên bản giao nhận thiết bị sau đây:'},
