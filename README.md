@@ -371,8 +371,13 @@ The optional provider receives the initial prompt on start, then only the
 current field key and new message per follow-up, never the prior answers.
 Use synthetic data. Without a provider, `provider_required` preserves the
 answers for manual entry. For `needs_clarification`, no proposal was applied:
-compare `proposed` with `answers` and explicitly submit chosen values using
-single-field replies. Device updates are limited to the requested cell.
+for handovers, send back `answers`, `proposed` and `choices` mapping every
+conflicting key to "keep" or "change" in one request. Echo any `pending`
+keys until cleared. A free-text correction after confirmation needs no `field`.
+Name the devices or use row numbers, e.g. “Máy thứ hai, serial QA55”.
+Use “Thêm một chiếc máy in Echo” to append a counted item. “Bỏ máy thứ hai”
+returns `confirm_removal`; echo `answers`, `remove` and Boolean `confirm`.
+The last item cannot be removed. Review the complete list before drafting.
 Matching text spans does not prove correct assignment of roles.
 No live provider is enabled by default. See `tests/intake.test.mjs`.
 
@@ -389,8 +394,8 @@ Loan duration and start are optional as a pair, only for temporary loans.
 Use a positive whole number followed by giờ, ngày, tuần or tháng.
 Reporting deadlines are not loan durations; state the term explicitly
 (for example, "Thời hạn mượn là 7 ngày").
-Changing a known intent requires a deliberate choice; re-enter the
-purpose, responsibilities and applicable loan terms after changing it.
+Changing a known intent requires a deliberate choice. Old dependent details
+expire before applying the chosen purpose, responsibilities and loan terms.
 No end date is inferred.
 Counts and serials that cannot be tied to the stated row need clarification.
 The offline recognizer covers only the documented sentence patterns.
