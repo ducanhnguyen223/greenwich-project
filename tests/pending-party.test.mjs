@@ -29,6 +29,14 @@ test('ask for an unresolved recipient before confirmation, retaining known equip
   assert.ok(buildHandoverDraft(turn.facts).success);
 });
 
+test('a quoted question fragment is not an identified person',async()=>{
+  for (const name of ['ai nhận','chưa biết là ai','chưa rõ ai nhận']) {
+    const prompt='Bàn giao 1 chiếc Máy P15, '+(name==='ai nhận'?'chưa biết ai nhận':name)+'.';
+    const turn=await intake({prompt},provider({type:'device_handover',answers:{[field]:name,'items.0.name':'Máy P15'}}));
+    assert.deepEqual(turn.answers,{'items.0.name':'Máy P15'});
+  }
+});
+
 test('uncertain corrections never replace a known person or create a conflict with a placeholder',async()=>{
   const answers={[field]:'Mẫu An','items.0.name':'Máy mẫu'};
   for (const answer of [' Chưa   xác định. ','KHÔNG RÕ'.normalize('NFD'),'Người nhận: chưa có','TBD']) {

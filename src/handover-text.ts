@@ -15,8 +15,8 @@ function pending(value:string) {
   const s=value.normalize('NFC').replace(/\p{Default_Ignorable_Code_Point}/gu,'').trim().replace(/\s+/gu,' ')
     .replace(/^(?:tên |họ tên )?(?:người nhận|người giao|bên nhận|bên giao|người đại diện|đơn vị|công ty)(?: *: *| )/iu,'')
     .replace(/[.!?…]+$/u,'').trim();
-  return !s || /^(?:tbd|n\/a|unknown|-+|đang cập nhật|sẽ bổ sung sau)$/iu.test(s)
-    || /^(?:vẫn |hiện )?(?:chưa (?:chốt|xác định|quyết định|có)|(?:chưa|không) (?:biết|rõ|có thông tin))(?: tên| ai nhận| ai giao| người nhận| người giao)?$/iu.test(s);
+  return !s || /^(?:tbd|n\/a|unknown|-+|ai nhận|ai giao|là ai|đang cập nhật|sẽ bổ sung sau)$/iu.test(s)
+    || /^(?:vẫn |hiện )?(?:chưa (?:chốt|xác định|quyết định|có)|(?:chưa|không) (?:biết|rõ|có thông tin))(?: tên| là ai| ai nhận| ai giao| người nhận| người giao)?$/iu.test(s);
 }
 
 export const partyIdentity = handoverTextSchema.refine(v=>!pending(v),{params:{kind:'pending_identity'}});
