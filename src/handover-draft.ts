@@ -52,7 +52,42 @@ export function draftContentDigest(draft: DraftContent) {
   return createHash('sha256').update(JSON.stringify(reviewed)).digest('hex');
 }
 
-export function buildHandoverDraft(input: unknown) {
+export const formalTemplate='handover-formal-v1';
+
+export function formalHandover(facts:HandoverFacts,notes:string[]) {
+  const [year, month, day] = facts.handover_date.split('-');
+  const { delivering_party: from, receiving_party: to } = facts;
+  const details = handoverDetails(facts);
+  const sentence = (value: string) => /[.!?…]$/u.test(value) ? value : value + '.';
+  const party = (label: string, person: typeof from): DraftBlock[] => [
+    {kind:'heading', text:label},
+    {kind:'paragraph', text:'Họ và tên: ' + person.name + '; chức vụ: ' + sentence(person.role)},
+    {kind:'paragraph', text:'Đơn vị: ' + sentence(person.organization)},
+    ...details.party(person)
+  ];
+  const blocks: DraftBlock[] = [
+    {kind:'paragraph', text:`Hôm nay, ${facts.handover_time ? 'vào lúc '+details.time+', ' : ''}ngày ${day} tháng ${month} năm ${year}, tại ${facts.place}, chúng tôi gồm:`},
+    ...party('I. BÊN GIAO', from), ...party('II. BÊN NHẬN', to),
+    {kind:'heading', text:'III. NỘI DUNG BÀN GIAO'},
+    {kind:'paragraph', text:'Hai bên lập biên bản giao nhận thiết bị sau đây:'},
+    {kind:'table', headers:[...equipmentColumns],
+      rows:facts.items.map((item,i)=>[String(i+1),item.name,item.asset_id,item.serial,item.unit,String(item.quantity),item.condition])},
+    ...details.items,
+    {kind:'paragraph', text:'Mục đích sử dụng: ' + sentence(facts.purpose)},
+    ...notes.map(text=>({kind:'paragraph' as const,text})),
+    ...(facts.loan_duration?[{kind:'paragraph' as const,text:'Thời hạn mượn: '+facts.loan_duration+' kể từ '+sentence(facts.loan_start!)}]:[]),
+    {kind:'heading', text:'IV. TRÁCH NHIỆM CỦA CÁC BÊN'},
+    {kind:'paragraph', text:sentence(facts.responsibilities)},
+    ...details.distribution
+  ];
+  return {
+    title:'BIÊN BẢN', notice:'Bản mẫu dùng dữ liệu giả định, không dùng để ký kết.',
+    formal:handoverLayout(from.organization.toUpperCase(),facts.document_number,from.name,to.name),
+    blocks
+  };
+}
+
+export function buildHandoverDraft(input: unknown, formal=false) {
   const result = validateHandoverInput(input);
   if (!result.success) return result;
   const facts = result.data;
@@ -88,6 +123,8 @@ export function buildHandoverDraft(input: unknown) {
     title: documentTypes.device_handover,
     notice: 'BẢN NHÁP DEMO — theo mẫu, chưa dùng AI. Chưa đối chiếu nguồn pháp lý; chỉ dùng dữ liệu giả để demo.',
     blocks,
+    ...(formal ? {template_version:formalTemplate,
+      ...formalHandover(facts,['Hình thức bàn giao: '+handoverIntentLabels[facts.handover_intent]+'.'])} : {}),
   };
   return {success:true as const,draft:{...draft,draft_digest:draftContentDigest(draft)}};
 }

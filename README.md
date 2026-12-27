@@ -152,6 +152,12 @@ template preview; a stale digest returns 409. This is not an export route.
 Offline extraction recognizes limited wording, not arbitrary Vietnamese.
 Handle `provider_required` without silently replaying prose as `answer`.
 
+For a confirmed equipment handover, POST the validated facts to
+`/api/handovers/drafts?layout=formal`. This reuses the inspection layout,
+not its AI clause or fixture evidence. Display the returned header, table,
+signature blocks and notice before review. Keep the returned template version
+and both digests for review and export. Old form clients retain the default layout.
+
 **Bản mẫu có thể chạy / Runnable demo**: `node examples/agreement-demo.mjs`.
 Chạy từ thư mục repo, chỉ dùng dữ liệu giả. Kịch bản dùng [mẫu W19](examples/agreement.valid.json)
 để trả lời các câu còn thiếu, không gọi model. Nhập tên trường để sửa hoặc

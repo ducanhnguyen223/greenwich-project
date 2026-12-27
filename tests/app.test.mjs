@@ -201,6 +201,21 @@ test('serves the input page and assets but never repository files', async () => 
   }
 });
 
+test('conversation previews bind the formal layout, all rows and review to one snapshot',async()=>{
+  const input=facts();
+  input.items.push({...input.items[0],asset_id:'TB-02',serial:'T2'});
+  const send=(path,body)=>fetch(base+'/api/handovers/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const {draft}=await (await send('drafts?layout=formal',input)).json();
+  assert.equal(draft.formal?.number,'Số: DEMO-01');
+  assert.deepEqual(draft.formal.signatures.map(s=>s[2]),[input.delivering_party.name,input.receiving_party.name]);
+  assert.equal(draft.blocks.find(b=>b.kind==='table').rows[1][2],'TB-02');
+  assert.doesNotMatch(JSON.stringify(draft),/cam kết bảo hành|chưa dùng AI/);
+  const {template_version,facts_digest,draft_digest}=draft;
+  const snapshot={facts:input,template_version,facts_digest,draft_digest};
+  assert.equal((await send('reviews',snapshot)).status,201);
+  assert.equal((await send('reviews',{...snapshot,template_version:'handover-demo-v1'})).status,409);
+});
+
 test('builds a stateless demo draft through HTTP using validated facts', async () => {
   const res = await fetch(base + '/api/handovers/drafts', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(facts())});
   assert.equal(res.status, 200);

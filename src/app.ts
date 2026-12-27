@@ -57,7 +57,7 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
     res.status(view.status==='review_required'?200:view.status==='needs_input'?422:409).json(view);
   });
   app.post('/api/handovers/drafts', jsonBody, (req: Request, res: Response) => {
-    const result = buildHandoverDraft(req.body);
+    const result = buildHandoverDraft(req.body,req.query.layout==='formal');
     res.status(result.success ? 200 : 422).json(result);
   });
   app.post('/api/handovers/reviews',jsonBody,(req:Request,res:Response)=>{
