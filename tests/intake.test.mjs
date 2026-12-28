@@ -142,7 +142,7 @@ test('local conversation asks only for gaps, corrects dates and reaches the draf
 
 test('abstains instead of filling a different or ambiguous document', async () => {
   for (const [input, status] of [
-    ['Hợp đồng thuê nhà', 'unsupported'], ['Giúp tôi làm giấy tờ', 'unknown'],
+    ['Hợp đồng thuê nhà', 'recognized'], ['Giúp tôi làm giấy tờ', 'unknown'],
     [prompt.replace('vừa', 'không'), 'unknown'],
     [prompt.replace(' để', ' và một chiếc máy in để'), 'multiple_items'], [' ', 'invalid_input']
   ]) assert.equal((await intake({ prompt: input })).status, status);

@@ -33,7 +33,9 @@ test('route explicit requests, distinguish the fee from an advance and ask befor
   assert.equal(turn.proposed['fee.amount'],'40000000');
   const accepted = await intake({document_type,answers:turn.answers,field:turn.field,answer:'40 triệu'});
   assert.equal(accepted.answers['fee.amount'],'40000000');
-  assert.equal((await intake({prompt:'Soạn hợp đồng thuê nhà.'})).status,'unsupported');
+  const other=await intake({prompt:'Soạn hợp đồng thuê nhà.'});
+  assert.equal(other.title,'Hợp đồng thuê nhà');
+  assert.equal(other.document_type,undefined);
 });
 
 test('reject invented, duplicated, mis-sized or out-of-range model fields',async()=>{

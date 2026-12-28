@@ -1,0 +1,50 @@
+import {z} from 'zod';
+import {handoverTextSchema as text} from '../handover-text.ts';
+import {checkMembers} from './candidate.ts';
+
+// Recognition carries no template ID, confirmed facts or export authority.
+const suggestion=z.strictObject({
+  type:z.literal('document'),
+  title:text.refine(s=>s.length<=120 && !/[\r\n<>]/u.test(s)),
+  quotes:z.array(text).max(32)
+});
+
+export function modelIntent(raw:string,value:unknown,request:string) {
+  const {title,quotes}=suggestion.parse(value);
+  checkMembers(raw,3);
+  if(!quotes.every(q=>request.includes(q))) throw new Error();
+  return {type:'document' as const,title,quotes:[...new Set(quotes)]};
+}
+
+export const clarify = (question='Bạn cần viết giấy tờ để giải quyết việc gì?') =>
+  ({status:'unknown' as const,question});
+
+export function softwareRequest(input:string) {
+  const s=input.normalize('NFC');
+  if (/(?:biên bản|mời|thông báo)[^.;\n]*họp[^.;\n]*hợp đồng/iu.test(s)) return;
+  const agreement=/hợp đồng/iu.test(s);
+  if (!agreement || !(/dịch vụ phần mềm/iu.test(s) ||
+    (/(?:thiết kế|lập trình|phát triển|xây dựng)/iu.test(s) && /website|phần mềm|ứng dụng/iu.test(s)))) return;
+  if (/không (?:phải|cần|muốn)|biên bản bàn giao|hợp đồng thuê|thuê (?:nhà|kho|đất)/iu.test(s))
+    return 'ambiguous';
+  return 'software';
+}
+
+// Limited offline vocabulary, not a list of allowed document types.
+// Preserve original clauses as evidence; never infer a term, date or fee from them.
+export function localIntent(request:string) {
+  const s=request.normalize('NFC').replace(/\s+/gu,' ');
+  if (/không (?:cần|muốn|soạn|viết)|không phải (?!thiết bị)/iu.test(s)) return;
+  const meeting=/(?:cuộc |buổi )?họp/iu.test(s);
+  const titles=[
+    /thuê (?:nhà|căn hộ|chung cư)/iu.test(s) && /hợp đồng/iu.test(s) && 'Hợp đồng thuê nhà',
+    /(?:muốn|xin) nghỉ(?: phép| ngày| từ| việc riêng)(?=$|[^\p{L}])/iu.test(s) && 'Xin nghỉ phép',
+    /bàn giao (?:lại )?công việc/iu.test(s) && 'Biên bản bàn giao công việc',
+    meeting && /biên bản/iu.test(s) && 'Biên bản họp',
+    meeting && /mời/iu.test(s) && 'Thư mời họp',
+    meeting && /thông báo/iu.test(s) && 'Thông báo họp'
+  ].filter((v):v is string=>!!v);
+  if (titles.length!==1) return;
+  const quotes=request.split(/[,;\n]+/u).map(s=>s.trim()).filter(Boolean).slice(0,32);
+  return {type:'document' as const,title:titles[0],quotes};
+}
