@@ -35,8 +35,21 @@ function checked(raw:string,source:string,title:string) {
     const allowed=new Set(words(source+' '+neutral));
     const actual=new Set(words(body));
     if([...actual].some(word=>!allowed.has(word)))throw new Error();
-    const instructions=new Set(words(neutral+' '+title+' viết soạn lập giúp mình cho giùm một lá'));
-    if(words(source).some(word=>!instructions.has(word)&&!actual.has(word)))throw new Error();
+    const framing=new Set(words('kính thưa trân trọng xin thông báo chúng tôi chân thành cảm ơn đã và lời chúc mừng đến tới vì này'));
+    const anchors=(value:string)=>words(value).filter(word=>!framing.has(word));
+    const request=source.replace(/^(?:viết|soạn|lập)(?: giúp (?:tôi|mình))?\s+(?:một |lá )*/iu,'');
+    const content=request.toLowerCase().startsWith(title.toLowerCase())?request.slice(title.length):request;
+    const greeting=/^kính gửi\s+/iu.test(paragraphs[0])?paragraphs[0]:null;
+    if(greeting && !source.toLowerCase().includes(greeting.replace(/^kính gửi\s+/iu,'').replace(/[,:.!]+$/u,'').toLowerCase()))
+      throw new Error();
+    const facts=[anchors(request),anchors(content)];
+    if(greeting && /^thư /iu.test(title))facts.push(anchors(content.replace(/^\s*gửi\s+/iu,'')));
+    // A bag of allowed words alone permits reversed roles and moved negations.
+    const sequences=[anchors(body)];
+    if(greeting)sequences.push(anchors(paragraphs.slice(1).join('\n')));
+    if(!facts.some(tokens=>tokens.length && sequences.some(seq=>
+      seq.length===tokens.length && seq.every((w,i)=>w===tokens[i]))))
+      throw new Error();
     return paragraphs;
   }catch{throw new ProviderError('invalid_response');}
 }

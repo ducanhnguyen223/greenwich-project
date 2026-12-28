@@ -1,6 +1,27 @@
 import { createHash } from 'node:crypto';
 import type { z } from 'zod';
 import type { handoverIntentSchema } from '../handover-intent.ts';
+import {controlledTemplates} from '../controlled-templates.ts';
+import {handoverDateSchema} from '../handover-date.ts';
+
+type Template=(typeof controlledTemplates)[keyof typeof controlledTemplates];
+const excerpts=Object.values(controlledTemplates).map(t=>({
+  ...t.source,document_type:t.id,version:t.version,
+  validFrom:'2000-01-01',expires:null as string|null
+}));
+
+// Synthetic intervals are [validFrom, expires). Never accept a release claim
+// from the browser or convert a matching fixture into a verified source.
+export function templateEvidence(template:Template,asOf:string,candidates=excerpts){
+  if(!handoverDateSchema.safeParse(asOf).success)return null;
+  const matches=candidates.filter(s=>s.kind==='fixture' && s.document_type===template.id &&
+    s.version===template.version && s.id===template.source.id && s.revision===template.source.revision &&
+    handoverDateSchema.safeParse(s.validFrom).success && s.validFrom<=asOf &&
+    (s.expires===null || (handoverDateSchema.safeParse(s.expires).success && asOf<s.expires)));
+  if(matches.length!==1 || matches[0].quote!==template.source.quote)return null;
+  const passage=matches[0];
+  return {...passage,sha256:createHash('sha256').update(passage.quote).digest('hex')};
+}
 
 type Intent = z.infer<typeof handoverIntentSchema>;
 
