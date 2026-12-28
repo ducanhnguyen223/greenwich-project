@@ -78,7 +78,7 @@ function effectiveMessages(context:UserContext){
 export async function flexibleDraft(value:unknown,provider?:AiProvider) {
   const parsed=input.safeParse(value);
   if(!parsed.success)return blocked;
-  const result=continueConversation({context:parsed.data.context,confirm:true});
+  const result=await continueConversation({context:parsed.data.context,confirm:true});
   if(result.status!=='recognized' || !('request_digest' in result) || result.request_digest!==parsed.data.request_digest ||
      result.plan.mode!=='flexible'||result.plan.draftBlocks.length)return blocked;
   const {context,title}=result;

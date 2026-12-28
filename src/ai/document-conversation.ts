@@ -1,15 +1,17 @@
-import {createHash} from 'node:crypto';
+import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {z} from 'zod';
 import {conversationDate,handoverDateSchema} from '../handover-date.ts';
 import {conversationText, handoverTextSchema as text} from '../handover-text.ts';
-import {localIntent, softwareRequest} from './document-intent.ts';
+import {annotation,interpretReply,localIntent,softwareRequest} from './document-intent.ts';
+import type {AiProvider} from './provider.ts';
 import {documentPlan} from './document-plan.ts';
 import {selectTemplate} from '../controlled-templates.ts';
 
 const selection=z.strictObject({pick:text});
 const contextSchema=z.strictObject({
   title:text.refine(v=>v.length<=120 && !/[\r\n<>]/u.test(v)),
-  turns:z.array(z.union([conversationText,selection])).min(1).max(32)
+  turns:z.array(z.union([conversationText,selection])).min(1).max(32),
+  annotations:z.array(annotation).max(32).optional(),proof:z.string().length(64).optional()
 });
 const reply=z.union([
   z.strictObject({context:contextSchema,message:conversationText}),
@@ -18,12 +20,27 @@ const reply=z.union([
 ]);
 type Context=z.infer<typeof contextSchema>;
 const invalid={status:'invalid_input' as const};
+// Model annotations travel through the browser. Bind them to this local process
+// and transcript; this proves neither approval nor the truth of a model claim.
+const localKey=randomBytes(32);
+const proof=({title,turns,annotations}:Context)=>createHmac('sha256',localKey)
+  .update(JSON.stringify([title,turns,annotations])).digest('hex');
+
+export function startConversation(title:string,prompt:string,facts?:z.infer<typeof annotation>['facts']){
+  const context:Context={title,turns:[prompt]};
+  if(facts){
+    context.annotations=[{index:0,facts}];
+    context.proof=proof(context);
+  }
+  return conversation(context);
+}
 
 const labels={
   date:'ngày họp',time:'giờ họp',room:'phòng họp',
   duration:'thời hạn thuê',price:'giá thuê',deposit:'tiền cọc',period:'kỳ tính tiền thuê'
 };
 type Field=keyof typeof labels;
+const validTime=/^(?:[01]?\d|2[0-3])(?:\s*giờ\s*|:|h)(?:[0-5]?\d)?$/iu;
 const meeting={
   date:/(?<!\d)\d{1,2}\/\d{1,2}\/\d{4}(?!\d)/gu,
   time:/(?<!\d)\d{1,2}(?:\s*giờ(?:\s*\d{1,2})?|:\d{2}|h\d{0,2})(?![\p{L}\d])/giu,
@@ -47,10 +64,10 @@ export function conversation(context:Context,confirm=false) {
   const patterns:Partial<Record<Field,RegExp>>=template && 'fields' in template?
     Object.fromEntries(Object.entries(template.fields).map(([key,f])=>[key,f.pattern])):
     /họp/iu.test(subject)&&!cancellation?meeting:{};
-  const values=new Map<Field,string[]>();
+  const values=new Map<string,string[]>();
   const missing=new Set<Field>();
   const conflict=()=>[...values].find(([,items])=>items.length>1);
-  for(const turn of turns){
+  for(const [index,turn] of turns.entries()){
     const pending=conflict();
     if(typeof turn!=='string'){
       if(!pending||!pending[1].includes(turn.pick))return invalid;
@@ -61,11 +78,14 @@ export function conversation(context:Context,confirm=false) {
     const rooms=values.get('room');
     const replacement=roomEdit(turn,rooms?.[0]);
     if(rooms && replacement && !rooms.includes(replacement))rooms.push(replacement);
+    const parsed=new Set<string>();
+    if(replacement)parsed.add('room');
     for(const key of Object.keys(patterns) as Field[]){
       for(const m of turn.matchAll(patterns[key]!)){
+        parsed.add(key);
         const quote=m[1]??m[0];
         if(key==='date' && !handoverDateSchema.safeParse(conversationDate(quote)).success ||
-           key==='time' && !/^(?:[01]?\d|2[0-3])(?:\s*giờ\s*|:|h)(?:[0-5]?\d)?$/iu.test(quote)){
+           key==='time' && !validTime.test(quote)){
           missing.add(key);
           continue;
         }
@@ -82,13 +102,21 @@ export function conversation(context:Context,confirm=false) {
         }
       }
     }
+    for(const {key,quote} of context.annotations?.find(a=>a.index===index)?.facts??[]){
+      if(parsed.has(key)||!turn.includes(quote))continue;
+      if(key==='date'&&!handoverDateSchema.safeParse(conversationDate(quote)).success)continue;
+      if(key==='time'&&!validTime.test(quote))continue;
+      const items=values.get(key)??[];
+      if(!items.includes(quote))items.push(quote);
+      values.set(key,items);
+    }
   }
   const details=Object.fromEntries([...values].filter(([,v])=>v.length===1).map(([k,v])=>[k,v[0]]));
   const pending=conflict();
   const plan=documentPlan(context,details,!!pending||missing.size>0,confirm);
   const state={status:'recognized' as const,context,title,details,plan};
   if(confirm && (pending||missing.size||plan.missing.length))return invalid;
-  if(pending)return {...state,next:'choose',options:pending[1],question:'Bạn muốn dùng '+labels[pending[0]]+' nào?'};
+  if(pending)return {...state,next:'choose',options:pending[1],question:'Bạn muốn dùng '+(labels[pending[0] as Field]??pending[0])+' nào?'};
   if(plan.missing.includes('chỗ trống trong yêu cầu gốc'))
     return {...state,next:'clarify',question:'Bạn sửa chỗ trống trong yêu cầu gốc rồi gửi lại nhé.'};
   const gap=[...missing][0];
@@ -101,18 +129,28 @@ export function conversation(context:Context,confirm=false) {
   return {...state,next:confirm?'confirmed':'confirm'};
 }
 
-export function continueConversation(body:unknown){
+export async function continueConversation(body:unknown,provider?:AiProvider){
   const result=reply.safeParse(body);
   if(!result.success)return invalid;
   const {context}=result.data;
+  if(context.annotations?context.proof!==proof(context):context.proof!==undefined)return invalid;
   if('message' in result.data){
     const message=result.data.message;
     const topic=localIntent(message);
     if((topic && topic.title!==localIntent(String(context.turns[0]))?.title) ||
        softwareRequest(message) || /bàn giao (?:thiết bị|\d+ chiếc)|(?:chuyển sang|thay vào đó|đổi ý)[,: ]+(?:viết|soạn|lập)/iu.test(message))
       return {status:'new_request' as const,request:message};
+    if(context.turns.length>=32||context.turns.reduce((n,t)=>n+(typeof t==='string'?t.length:t.pick.length),message.length)>8000)return invalid;
+    if(provider){
+      const current=conversation(context);
+      if(current.status!=='recognized'||current.next==='choose')return invalid;
+      const update=await interpretReply(provider,context.title,current.details,message);
+      if(!update)return {status:'new_request' as const,request:message};
+      (context.annotations??=[]).push({index:context.turns.length,facts:update.facts});
+    }
     context.turns.push(message);
   }else if('pick' in result.data)context.turns.push({pick:result.data.pick});
   else return conversation(context,true);
+  if(context.annotations)context.proof=proof(context);
   return conversation(context);
 }
