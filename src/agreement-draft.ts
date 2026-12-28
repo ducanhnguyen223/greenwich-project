@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { validateAgreementInput } from './agreement-input.ts';
-import { documentTypes } from './document-types.ts';
+import { controlledTemplates } from './controlled-templates.ts';
 import { draftContentDigest, type DraftBlock, type DraftContent } from './handover-draft.ts';
 
 const date = (s:string) => s.split('-').reverse().join('/');
@@ -38,10 +38,11 @@ export function previewAgreement(input:unknown, confirmedDigest:string) {
       rows:f.payment_schedule.map((p,i)=>[String(i+1),amount(p.amount),date(p.due_date),
         p.after_milestone?'Sau mốc '+p.after_milestone:'—'])},
   ];
+  const template=controlledTemplates.software_services_agreement;
   const content: DraftContent = {
     document_type:'software_services_agreement',mode:'demo',generation_kind:'deterministic',
-    template_version:'software-services-demo-v1',facts_digest,blocks,
-    title:documentTypes.software_services_agreement.toLocaleUpperCase('vi-VN'),
+    template_version:template.version,facts_digest,blocks,
+    title:template.title.toLocaleUpperCase('vi-VN'),
     notice:'Bản mẫu dùng dữ liệu giả định, không dùng để ký kết.',
     signers:parties.map(([role,p])=>[role.toLocaleUpperCase('vi-VN'),p.representative]),
   };

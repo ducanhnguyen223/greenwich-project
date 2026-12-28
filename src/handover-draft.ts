@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { documentTypes } from './document-types.ts';
+import { controlledTemplates } from './controlled-templates.ts';
 import { handoverIntentLabels } from './handover-intent.ts';
 import { validateHandoverInput, type HandoverFacts } from './handover-input.ts';
 
@@ -124,9 +124,9 @@ export function buildHandoverDraft(input: unknown, formal=false) {
     status: 'review_required' as const,
     mode: 'demo' as const,
     generation_kind: 'deterministic' as const,
-    template_version: 'handover-demo-v1',
+    template_version: controlledTemplates.device_handover.version,
     facts_digest: createHash('sha256').update(JSON.stringify(facts)).digest('hex'),
-    title: documentTypes.device_handover,
+    title: controlledTemplates.device_handover.title,
     notice: 'BẢN NHÁP DEMO — theo mẫu, chưa dùng AI. Chưa đối chiếu nguồn pháp lý; chỉ dùng dữ liệu giả để demo.',
     blocks,
     ...(formal ? {template_version:formalTemplate,
