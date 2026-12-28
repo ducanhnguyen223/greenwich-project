@@ -9,6 +9,7 @@ import { buildHandoverDocx } from './handover-docx.ts';
 import { convertDocxToPdf, PdfConversionError } from './pdf-converter.ts';
 import { createHandoverReviewStore } from './handover-review.ts';
 import { intake } from './ai/intake.ts';
+import {lookupSources,type SourceLookup} from './ai/source-lookup.ts';
 import { flexibleDraft } from './ai/flexible-draft.ts';
 import { ProviderError, type AiProvider } from './ai/provider.ts';
 
@@ -16,6 +17,7 @@ const fail = (res: Response, status: number, code: string, message: string) =>
   res.status(status).json({ success: false, errors: [{ code, path: [], message }] });
 
 export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandoverReviewStore(),
+  sourceLookup=undefined as SourceLookup|undefined,
   intakeProvider = undefined as AiProvider | undefined} = {}) {
   if (process.env.NODE_ENV === 'production') throw new Error('API này chỉ dành cho demo local.');
   // Local Host/Origin boundary and body limit adapted from prototype server.ts at c4d79c1.
@@ -44,6 +46,10 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
   }, express.json({ limit: '100kb', strict: false, inflate: false })];
   app.post('/api/intake', jsonBody, async (req: Request, res: Response) => {
     const result = await intake(req.body, intakeProvider);
+    if('plan' in result && result.next==='confirmed' && result.plan.sourceRequired){
+      const retrieval=await lookupSources(result.plan.template?.id,sourceLookup);
+      return res.json({...result,plan:{...result.plan,retrieval}});
+    }
     res.status(result.status === 'invalid_input' ? 422 : 200).json(result);
   });
   app.post('/api/documents/drafts',jsonBody,async(req:Request,res:Response)=>{
