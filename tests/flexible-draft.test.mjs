@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {createApp} from '../src/app.ts';
+import {ProviderError} from '../src/ai/provider.ts';
 
 async function client(t,provider){
   const server=createApp({intakeProvider:provider}).listen(0,'127.0.0.1');
@@ -15,21 +16,88 @@ async function client(t,provider){
   };
 }
 const path='documents/drafts';
+test('a changed recipient is blocked before review and a reviewer timeout returns no draft',async t=>{
+  const context={title:'Thư cảm ơn',turns:['Viết thư cảm ơn gửi đội Mơ đã trồng cây.']};
+  let recipient='đội Khác',reviews=0;
+  const post=await client(t,{generate:async({input})=>{
+    if(JSON.parse(input).paragraphs){reviews++;throw new ProviderError('timeout');}
+    return JSON.stringify({paragraphs:['Kính gửi '+recipient+',','Cảm ơn đội Mơ đã trồng cây.','Trân trọng.']});
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  assert.equal((await write()).code,502);
+  assert.equal(reviews,0);
+  recipient='đội Mơ';
+  const result=await write();
+  assert.equal(result.code,504);
+  assert.equal(result.draft,undefined);
+  assert.equal(reviews,1);
+});
+test('a valid sentence index must support the numbers in its paragraph',async t=>{
+  const context={title:'Thông báo',turns:['Thông báo: Mở cửa lúc 8 giờ. Đóng cửa lúc 17 giờ.']};
+  let evidence=[[1],[0]];
+  const post=await client(t,{generate:async({input})=>JSON.stringify(JSON.parse(input).paragraphs?
+    {equivalent:true,issues:[],evidence}:{paragraphs:['Mở cửa lúc 8 giờ.','Đóng cửa lúc 17 giờ.']})});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  assert.equal((await write()).status,'semantic_mismatch');
+  evidence=[[0],[1]];
+  assert.equal((await write()).status,'review_required');
+});
+function simulatedReview(generate,accept){
+  return {generate:async({input})=>{
+    const {sources,paragraphs}=JSON.parse(input);
+    if(!paragraphs)return generate();
+    return JSON.stringify({equivalent:accept(paragraphs,[sources.join(' ')]),issues:[],evidence:paragraphs.map(()=>sources.map((_,i)=>i))});
+  }};
+}
+test('natural paraphrases need a second check grounded in each source paragraph',async t=>{
+  const prompt='Thông báo: Thư viện Sen tạm ngừng phục vụ để sửa mái.';
+  const context={title:'Thông báo',turns:[prompt]};
+  const paragraphs=['Thư viện Sen tạm đóng cửa để sửa chữa phần mái.'];
+  const good={equivalent:true,issues:[],evidence:[[0]]};
+  let review=JSON.stringify(good),calls=0;
+  const post=await client(t,{generate:async({input})=>{
+    calls++;
+    const data=JSON.parse(input);
+    if(!data.paragraphs)return JSON.stringify({paragraphs});
+    assert.deepEqual(data.paragraphs,paragraphs);
+    assert.deepEqual(data.sources,[prompt]);
+    return review;
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  const result=await write();
+  assert.equal(result.draft?.blocks[0].text,paragraphs[0]);
+  assert.equal(result.status,'review_required');
+  assert.equal(calls,2);
+  for(const bad of [{equivalent:false},{issues:['duplicate']}]){
+    review=JSON.stringify({...good,...bad});
+    assert.deepEqual(await write(),{code:422,status:'semantic_mismatch'});
+  }
+  for(const bad of [{evidence:['Bịa thông tin']},{evidence:[[1]]},{evidence:[[-1]]},{evidence:[[0,0]]},
+    {evidence:[]},{evidence:[[0],[0]]},{approved:true}]){
+    review=JSON.stringify({...good,...bad});
+    assert.equal((await write()).code,502);
+  }
+  review='{"equivalent":false,'+JSON.stringify(good).slice(1);
+  assert.equal((await write()).code,502);
+});
 test('preserve a meeting verb shared with the title and reject a missing action',async t=>{
   const source='Họp nhóm Mùa Thu lúc 14 giờ ngày 12/05/2027.';
   let paragraphs=[source];
-  const post=await client(t,{generate:async()=>JSON.stringify({paragraphs})});
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs}),p=>p[0]===source));
   const context={title:'Thông báo họp',turns:['Thông báo '+source]};
   const {request_digest}=await post({context,confirm:true});
   assert.equal((await post({context,request_digest},path)).code,200);
   const request={title:'Thông báo',turns:['Thông báo: Nhóm Trúc gửi hồ sơ.']};
   paragraphs=['Nhóm Trúc hồ sơ.'];
   const next=await post({context:request,confirm:true});
-  assert.equal((await post({context:request,request_digest:next.request_digest},path)).code,502);
+  assert.equal((await post({context:request,request_digest:next.request_digest},path)).status,'semantic_mismatch');
 });
 test('reject actor swaps, moved negation, new duties and repeated claims even when all words occur in the input',async t=>{
   let paragraphs=[];
-  const post=await client(t,{generate:async()=>JSON.stringify({paragraphs})});
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs}),(p,m)=>'Thông báo: '+p.join(' ')===m[0]));
   for(const [source,changed] of [
     ['Nhóm Lam gửi hồ sơ cho nhóm Sen.',['Nhóm Sen gửi hồ sơ cho nhóm Lam.']],
     ['Nhóm Lam không gửi hồ sơ. Nhóm Sen gửi báo cáo.',['Nhóm Lam gửi hồ sơ. Nhóm Sen không gửi báo cáo.']],
@@ -42,7 +110,9 @@ test('reject actor swaps, moved negation, new duties and repeated claims even wh
     paragraphs=[source];
     assert.equal((await post({context,request_digest},path)).code,200);
     paragraphs=changed;
-    assert.equal((await post({context,request_digest},path)).code,502,source);
+    const result=await post({context,request_digest},path);
+    assert.equal(result.code,changed.length>1||changed[0].includes('được nghỉ')?422:502,source);
+    assert.equal(result.draft,undefined);
   }
 });
 test('a general title cannot route a device record into flexible generation',async t=>{
@@ -55,12 +125,12 @@ test('a general title cannot route a device record into flexible generation',asy
 test('model cannot discard the subject or return a one-line echo as a letter',async t=>{
   const context={title:'Thư cảm ơn',turns:['Soạn thư cảm ơn gửi nhóm Trúc đã hỗ trợ triển lãm.']};
   let paragraphs=['Cảm ơn nhóm Trúc đã hỗ trợ triển lãm.'];
-  const post=await client(t,{generate:async()=>JSON.stringify({paragraphs})});
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs}),p=>p[1]?.includes('triển lãm')===true));
   const {request_digest}=await post({context,confirm:true});
   const write=()=>post({context,request_digest},path);
   assert.equal((await write()).code,502);
   paragraphs=['Kính gửi nhóm Trúc,','Xin cảm ơn.','Trân trọng.'];
-  assert.equal((await write()).code,502);
+  assert.equal((await write()).status,'semantic_mismatch');
   paragraphs[1]='Xin cảm ơn nhóm Trúc đã hỗ trợ triển lãm.';
   assert.equal((await write()).code,200);
 });
@@ -102,7 +172,7 @@ test('draft only confirmed flexible content, never a contract or a stale snapsho
 test('model prose must preserve evidence, including negation, without new parties, money, duties or bases',async t=>{
   const prompt='Thông báo: Nhóm Lam không họp ngày 10/02/2027.';
   let raw='';
-  const post=await client(t,{generate:async()=>raw});
+  const post=await client(t,simulatedReview(()=>raw,p=>p[0]===body));
   const context={title:'Thông báo',turns:[prompt]};
   const {request_digest}=await post({context,confirm:true});
   const write=()=>post({context,request_digest},path);
@@ -112,7 +182,7 @@ test('model prose must preserve evidence, including negation, without new partie
   for(const sentence of ['Nhóm Lam họp ngày 10/02/2027.',body+' Có An.',body+' Phải có mặt.',
     body+' Phí 5 triệu.',body+' Theo Điều 2.',body+' [người gửi]',body.replace('10/02','12/02')]){
     raw=JSON.stringify({paragraphs:[sentence]});
-    assert.equal((await write()).code,502,sentence);
+    assert.equal((await write()).code,sentence===body+' Có An.'?422:502,sentence);
   }
   raw='{"paragraphs":[],"paragraphs":["'+body+'"]}';
   assert.equal((await write()).code,502);
