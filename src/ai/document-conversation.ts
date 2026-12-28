@@ -4,6 +4,7 @@ import {conversationDate,handoverDateSchema} from '../handover-date.ts';
 import {conversationText, handoverTextSchema as text} from '../handover-text.ts';
 import {localIntent, softwareRequest} from './document-intent.ts';
 import {documentPlan} from './document-plan.ts';
+import {selectTemplate} from '../controlled-templates.ts';
 
 const selection=z.strictObject({pick:text});
 const contextSchema=z.strictObject({
@@ -28,12 +29,6 @@ const meeting={
   time:/(?<!\d)\d{1,2}(?:\s*giờ(?:\s*\d{1,2})?|:\d{2}|h\d{0,2})(?![\p{L}\d])/giu,
   room:/phòng\s+(?:họp\s+)?[A-Z0-9][\w-]*(?![\p{L}\d])/giu
 };
-const rental={
-  duration:/(?:thuê(?: nhà)?|thời hạn(?: thuê)?)(?: là| trong|:)?\s+(\d+\s*(?:tháng|năm|ngày))/giu,
-  price:/(?:tiền thuê|giá thuê)(?: là|:)?\s+(\d+(?:[.,]\d+)*\s*(?:triệu|nghìn|đồng|VND)(?: đồng)?)/giu,
-  deposit:/(?:đặt )?cọc(?: là|:)?\s+\d+(?:[.,]\d+)*\s*(?:tháng|triệu|đồng|VND)/giu,
-  period:/(?:^|triệu|nghìn|đồng|VND|tính|tiền thuê|giá thuê)\s*((?:mỗi |hàng |hằng |một |\/\s*|theo )(?:tháng|năm|tuần|quý|ngày))/giu
-};
 
 // Replay user evidence instead of trusting a client-supplied summary or approval.
 export function conversation(context:Context,confirm=false) {
@@ -41,9 +36,11 @@ export function conversation(context:Context,confirm=false) {
   if(typeof turns[0]!=='string'||turns.length>32||
      turns.reduce((n,t)=>n+(typeof t==='string'?t.length:t.pick.length),0)>8000) return invalid;
   const subject=title+'\n'+turns[0];
-  const rent=/thuê (?:nhà|căn hộ|chung cư)/iu.test(subject);
+  const template=selectTemplate(subject);
   const cancellation=/(?:không|hủy|hoãn) (?:cuộc )?họp/iu.test(subject);
-  const patterns:Partial<Record<Field,RegExp>>=rent?rental:/họp/iu.test(subject)&&!cancellation?meeting:{};
+  const patterns:Partial<Record<Field,RegExp>>=template && 'fields' in template?
+    Object.fromEntries(Object.entries(template.fields).map(([key,f])=>[key,f.pattern])):
+    /họp/iu.test(subject)&&!cancellation?meeting:{};
   const values=new Map<Field,string[]>();
   const missing=new Set<Field>();
   const conflict=()=>[...values].find(([,items])=>items.length>1);
@@ -87,7 +84,7 @@ export function conversation(context:Context,confirm=false) {
     return {...state,next:'clarify',question:'Bạn sửa chỗ trống trong yêu cầu gốc rồi gửi lại nhé.'};
   const gap=[...missing][0];
   if(gap)return {...state,next:'clarify',question:'Bạn muốn thay '+labels[gap]+' bằng thông tin nào?'};
-  if(rent && details.price && !details.period)
+  if(plan.missing.includes('kỳ tính tiền thuê'))
     return {...state,next:'clarify',question:'Giá '+details.price+' được tính theo tháng hay theo kỳ nào khác?'};
   if(plan.missing.length)return {...state,next:'clarify',question:'Bạn bổ sung giúp mình '+plan.missing.join(' và ')+' nhé?'};
   if(confirm && !plan.draftBlocks.length)

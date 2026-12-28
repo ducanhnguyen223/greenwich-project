@@ -1,4 +1,5 @@
 import {conversationDate,handoverDateSchema} from '../handover-date.ts';
+import {selectTemplate} from '../controlled-templates.ts';
 
 export type UserContext={title:string,turns:(string|{pick:string})[]};
 
@@ -7,16 +8,16 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
   const messages=context.turns.filter(t=>typeof t==='string');
   const input=messages.join('\n').normalize('NFC');
   const subject=(context.title+'\n'+messages[0]).normalize('NFC');
-  const lease=/thuê (?:nhà|căn hộ|chung cư)/iu.test(subject);
+  const selected=selectTemplate(subject);
   const leave=/nghỉ phép|xin nghỉ|muốn nghỉ ngày/iu.test(subject);
   const scheduled=/họp/iu.test(subject) && /mời|thông báo/iu.test(subject) &&
     !/biên bản/iu.test(context.title) && !/(?:không|hủy|hoãn) (?:cuộc )?họp/iu.test(subject);
-  const controlled=lease || /hợp đồng|bàn giao (?:thiết bị|tài sản)|nghĩa vụ|bồi thường|cam kết|căn cứ pháp lý|viện dẫn|điều khoản|nghị định/iu.test(context.title+'\n'+input);
-  const outline=lease?['Các bên và nhà cho thuê','Thời hạn thuê','Giá thuê và kỳ tính','Đặt cọc nếu có','Nội dung cần đối chiếu']:
+  const controlled=!!selected || /hợp đồng|bàn giao (?:thiết bị|tài sản)|nghĩa vụ|bồi thường|cam kết|căn cứ pháp lý|viện dẫn|điều khoản|nghị định/iu.test(context.title+'\n'+input);
+  const outline=selected?selected.outline:
     leave?['Người nhận','Đề nghị và thời gian nghỉ','Lời kết']:
     scheduled?['Chủ đề và người tham dự','Thời gian và địa điểm','Nội dung họp']:
     ['Tiêu đề','Người nhận nếu có','Nội dung chính','Lời kết nếu phù hợp'];
-  const optional=lease?['đặt cọc']:leave?['lý do','người nhận bàn giao']:['lời kết'];
+  const optional=selected && 'optional' in selected?selected.optional:leave?['lý do','người nhận bàn giao']:['lời kết'];
   const missing:string[]=[];
   if(/^(?:(?:viết|soạn|lập)(?: giúp (?:tôi|mình))? )?(?:một )?(?:bản )?thông báo[.!?]*$/iu.test(input))
     missing.push('nội dung cần thông báo');
@@ -24,12 +25,15 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
     .some(m=>handoverDateSchema.safeParse(conversationDate(m[0])).success))missing.push('thời gian nghỉ');
   if(scheduled && !details.date)missing.push('ngày họp');
   if(scheduled && !details.time)missing.push('giờ họp');
-  if(lease && details.price && !details.period)missing.push('kỳ tính tiền thuê');
+  if(selected && 'gaps' in selected)missing.push(...selected.gaps(details));
   if(/\[[^\]]*\]|\{\{[^}]*\}\}|_{3,}/u.test(input))missing.push('chỗ trống trong yêu cầu gốc');
   const draftBlocks=[...missing];
   if(unresolved)draftBlocks.push('dữ kiện cần đối chiếu');
   if(controlled)draftBlocks.push('mẫu và nguồn chưa kiểm chứng');
   if(!confirmed)draftBlocks.push('chưa xác nhận thông tin');
-  return {mode:controlled?'controlled':'flexible',sourceRequired:controlled,
+  const preview=selected && 'fields' in selected && confirmed && !unresolved && !missing.length?
+    Object.entries(selected.fields).flatMap(([key,f])=>details[key]?[f.label+': '+details[key]]:[]):[];
+  const template=selected && {id:selected.id,version:selected.version,source:selected.source,prompt:selected.prompt,preview};
+  return {mode:controlled?'controlled':'flexible',sourceRequired:controlled,...(template?{template}:{}),
     outline,optional,missing,draftBlocks,exportBlocks:[...draftBlocks,'chưa duyệt phiên bản văn bản']};
 }
