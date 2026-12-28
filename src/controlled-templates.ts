@@ -13,6 +13,7 @@ function quantity(label:RegExp,unit:RegExp,includeLabel=false){
 
 export const controlledTemplates={
   device_handover:{
+    domains:['ban_giao_tai_san'],
     id:'device_handover',title:documentTypes.device_handover,version:'handover-demo-v1',
     match:/bàn giao thiết bị/iu,
     prompt:'Chỉ dùng thông tin giao nhận và trách nhiệm do hai bên cung cấp.',
@@ -20,6 +21,7 @@ export const controlledTemplates={
     source:fixture('device-input','Giữ riêng từng dòng thiết bị và mã của từng dòng.')
   },
   software_services_agreement:{
+    domains:['hop_dong','dan_su'],
     id:'software_services_agreement',title:documentTypes.software_services_agreement,version:'software-services-demo-v1',
     match:/hợp đồng dịch vụ phần mềm/iu,
     prompt:'Giữ đúng bên cung cấp, bên thuê, các mốc, tiền tệ và thuế đã khai.',
@@ -27,6 +29,7 @@ export const controlledTemplates={
     source:fixture('software-input','Không coi tiền ứng trước là tổng giá trị dịch vụ.')
   },
   housing_lease:{
+    domains:['hop_dong','dan_su'],
     id:'housing_lease',title:'Hợp đồng thuê nhà',version:'housing-lease-outline-v1',
     match:/thuê (?:nhà|căn hộ|chung cư)/iu,
     prompt:'Chỉ phác thảo theo dữ kiện đã xác nhận; không tự tính tiền cọc hoặc thêm điều khoản.',
