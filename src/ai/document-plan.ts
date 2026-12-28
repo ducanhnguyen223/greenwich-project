@@ -9,8 +9,9 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
   const subject=(context.title+'\n'+messages[0]).normalize('NFC');
   const lease=/thuê (?:nhà|căn hộ|chung cư)/iu.test(subject);
   const leave=/nghỉ phép|xin nghỉ|muốn nghỉ ngày/iu.test(subject);
-  const scheduled=/họp/iu.test(subject) && /mời|thông báo/iu.test(subject) && !/biên bản/iu.test(context.title);
-  const controlled=lease || /hợp đồng|nghĩa vụ|bồi thường|cam kết|căn cứ pháp lý|viện dẫn|điều khoản|nghị định/iu.test(context.title+'\n'+input);
+  const scheduled=/họp/iu.test(subject) && /mời|thông báo/iu.test(subject) &&
+    !/biên bản/iu.test(context.title) && !/(?:không|hủy|hoãn) (?:cuộc )?họp/iu.test(subject);
+  const controlled=lease || /hợp đồng|bàn giao (?:thiết bị|tài sản)|nghĩa vụ|bồi thường|cam kết|căn cứ pháp lý|viện dẫn|điều khoản|nghị định/iu.test(context.title+'\n'+input);
   const outline=lease?['Các bên và nhà cho thuê','Thời hạn thuê','Giá thuê và kỳ tính','Đặt cọc nếu có','Nội dung cần đối chiếu']:
     leave?['Người nhận','Đề nghị và thời gian nghỉ','Lời kết']:
     scheduled?['Chủ đề và người tham dự','Thời gian và địa điểm','Nội dung họp']:

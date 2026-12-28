@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {conversationDate,handoverDateSchema} from '../handover-date.ts';
 import {conversationText, handoverTextSchema as text} from '../handover-text.ts';
@@ -41,7 +42,8 @@ export function conversation(context:Context,confirm=false) {
      turns.reduce((n,t)=>n+(typeof t==='string'?t.length:t.pick.length),0)>8000) return invalid;
   const subject=title+'\n'+turns[0];
   const rent=/thuê (?:nhà|căn hộ|chung cư)/iu.test(subject);
-  const patterns:Partial<Record<Field,RegExp>>=rent?rental:/họp/iu.test(subject)?meeting:{};
+  const cancellation=/(?:không|hủy|hoãn) (?:cuộc )?họp/iu.test(subject);
+  const patterns:Partial<Record<Field,RegExp>>=rent?rental:/họp/iu.test(subject)&&!cancellation?meeting:{};
   const values=new Map<Field,string[]>();
   const missing=new Set<Field>();
   const conflict=()=>[...values].find(([,items])=>items.length>1);
@@ -88,6 +90,8 @@ export function conversation(context:Context,confirm=false) {
   if(rent && details.price && !details.period)
     return {...state,next:'clarify',question:'Giá '+details.price+' được tính theo tháng hay theo kỳ nào khác?'};
   if(plan.missing.length)return {...state,next:'clarify',question:'Bạn bổ sung giúp mình '+plan.missing.join(' và ')+' nhé?'};
+  if(confirm && !plan.draftBlocks.length)
+    return {...state,next:'confirmed',request_digest:createHash('sha256').update(JSON.stringify(context)).digest('hex')};
   return {...state,next:confirm?'confirmed':'confirm'};
 }
 
