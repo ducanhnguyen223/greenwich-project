@@ -16,6 +16,25 @@ async function client(t,provider){
   };
 }
 const path='documents/drafts';
+test('a beneficiary cannot speak for the writer just because its name occurs in the source',async t=>{
+  const context={title:'Thư cảm ơn',turns:['Viết thư cảm ơn gửi tổ Lụa Tím vì đã chuẩn bị bàn ghế cho lớp Măng.']};
+  let body='Lớp Măng xin cảm ơn tổ Lụa Tím đã chuẩn bị bàn ghế cho lớp Măng.';
+  const post=await client(t,simulatedReview(()=>JSON.stringify({
+    paragraphs:['Kính gửi tổ Lụa Tím,',body,'Trân trọng.']
+  }),()=>true));
+  const write=async()=>{
+    const {request_digest}=await post({context,confirm:true});
+    return post({context,request_digest},path);
+  };
+  const rejected=await write();
+  assert.equal(rejected.draft,undefined);
+  assert.equal(rejected.status,'semantic_mismatch');
+  body='Xin cảm ơn tổ Lụa Tím đã chuẩn bị bàn ghế cho lớp Măng.';
+  assert.equal((await write()).status,'review_required');
+  context.turns.push('Người gửi là lớp Măng.');
+  body='Lớp Măng xin cảm ơn tổ Lụa Tím đã chuẩn bị bàn ghế cho lớp Măng.';
+  assert.equal((await write()).status,'review_required');
+});
 test('a changed recipient is blocked before review and a reviewer timeout returns no draft',async t=>{
   const context={title:'Thư cảm ơn',turns:['Viết thư cảm ơn gửi đội Mơ đã trồng cây.']};
   let recipient='đội Khác',reviews=0;
