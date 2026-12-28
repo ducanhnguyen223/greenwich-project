@@ -34,7 +34,7 @@ export function softwareRequest(input:string) {
 // Preserve original clauses as evidence; never infer a term, date or fee from them.
 export function localIntent(request:string) {
   const s=request.normalize('NFC').replace(/\s+/gu,' ');
-  if (/không (?:cần|muốn|soạn|viết)|không phải (?!thiết bị)/iu.test(s)) return;
+  if (/không (?:cần|muốn|soạn|viết)|không phải (?!thiết bị|phòng |ngày |lúc )/iu.test(s)) return;
   const meeting=/(?:cuộc |buổi )?họp/iu.test(s);
   const titles=[
     /thuê (?:nhà|căn hộ|chung cư)/iu.test(s) && /hợp đồng/iu.test(s) && 'Hợp đồng thuê nhà',
