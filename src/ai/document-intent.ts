@@ -42,7 +42,7 @@ export function localIntent(request:string) {
     /bàn giao (?:lại )?công việc/iu.test(s) && 'Biên bản bàn giao công việc',
     meeting && /biên bản/iu.test(s) && 'Biên bản họp',
     meeting && /mời/iu.test(s) && 'Thư mời họp',
-    meeting && /thông báo/iu.test(s) && 'Thông báo họp'
+    /thông báo/iu.test(s) && (meeting?'Thông báo họp':'Thông báo')
   ].filter((v):v is string=>!!v);
   if (titles.length!==1) return;
   const quotes=request.split(/[,;\n]+/u).map(s=>s.trim()).filter(Boolean).slice(0,32);
