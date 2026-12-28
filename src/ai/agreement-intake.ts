@@ -54,6 +54,8 @@ async function extract(message:string, requested:string|undefined, provider?:AiP
       checkMembers(raw,1+Object.keys(answers).length);
       for (const [k,v] of Object.entries(answers)) {
         if (!v || !message.includes(v)) throw new Error();
+        if (k==='fee.currency' && /^đồng$/iu.test(v) &&
+            !/(?:\d|triệu|tiền tệ:|đơn vị:)\s*đồng(?!\p{L})|^đồng[.!]?$/iu.test(message)) continue;
         if (k==='provider.legal_name' || k==='customer.legal_name') {
           const label=k==='provider.legal_name'?/bên cung cấp:\s*([^.;\n]+)/iu:/bên thuê:\s*([^.;\n]+)/iu;
           const named=label.exec(message)?.[1].trim();
@@ -81,6 +83,24 @@ async function extract(message:string, requested:string|undefined, provider?:AiP
       else if (value && !extra.length && (key.endsWith('_date') ? handoverDateSchema.safeParse(conversationDate(value)).success :
         !/[,?]|\s(?:hoặc|hay)\s/iu.test(value))) changes[key]=normalize(key,value);
       seen.add(key);
+    }
+  }
+  // Bind each role to the hiring clause, independently of a quoted price.
+  const jobs=message.split(/[,;\n]+|\.(?=\s|$)/u).map(s=>s.trim().match(
+    /^((?:công ty|doanh nghiệp|đơn vị) [\p{L}\p{N} -]{1,80}?) thuê ([\p{L}\p{N} -]{1,80}?) ((?:thiết kế|phát triển|xây dựng|lập trình) .+)$/iu
+  )).filter(h=>h!==null);
+  if(jobs.length===1 && !/hoặc|không|bên thuê:|bên cung cấp:|tạm ứng|trả trước/iu.test(message)){
+    const [,customer,supplier,work]=jobs[0];
+    for(const [key,value] of [['customer.legal_name',customer],['provider.legal_name',supplier]]){
+      if(changes[key] && changes[key]!==value) throw new ProviderError('invalid_response');
+      changes[key]=value;
+    }
+    const [scope,price,...other]=work.split(/\s+(?:với )?giá\s+/iu);
+    changes.scope??=scope;
+    const quote=price?.match(/^(\d{1,10}(?: triệu)?)(?: (đồng|VND))?$/iu);
+    if(quote && !other.length && !/phí|đợt|chiết khấu/iu.test(message)){
+      changes['fee.amount']=normalize('fee.amount',quote[1]);
+      if(quote[2]) changes['fee.currency']='VND';
     }
   }
   // Only a labelled total, not an isolated amount or an instalment.
