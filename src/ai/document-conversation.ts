@@ -30,6 +30,12 @@ const meeting={
   room:/phòng\s+(?:họp\s+)?[A-Z0-9][\w-]*(?![\p{L}\d])/giu
 };
 
+export function roomEdit(turn:string,previous:string|undefined){
+  const prefix=previous?.match(/^phòng (?:họp )?/iu)?.[0];
+  const match=/^(?:đổi|chuyển|sửa)(?: địa điểm| phòng)? (?:sang|thành|qua) ([a-z\d][\w-]{0,12})(?![\p{L}\d])(?: nhé)?(?:, (?:giờ|ngày) (?:vẫn )?(?:như cũ|giữ nguyên))?[.!]?$/iu.exec(turn);
+  if(prefix && match && /^(?:[A-Z]|[A-Z]*\d[\w-]*)$/u.test(match[1]))return prefix+match[1];
+}
+
 // Replay user evidence instead of trusting a client-supplied summary or approval.
 export function conversation(context:Context,confirm=false) {
   const {title,turns}=context;
@@ -52,6 +58,9 @@ export function conversation(context:Context,confirm=false) {
       continue;
     }
     if(pending)return invalid;
+    const rooms=values.get('room');
+    const replacement=roomEdit(turn,rooms?.[0]);
+    if(rooms && replacement && !rooms.includes(replacement))rooms.push(replacement);
     for(const key of Object.keys(patterns) as Field[]){
       for(const m of turn.matchAll(patterns[key]!)){
         const quote=m[1]??m[0];

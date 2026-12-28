@@ -4,6 +4,13 @@ import {documentTypes} from './document-types.ts';
 // describe demo behaviour, not a legal rule or a production source.
 const fixture=(id:string,quote:string)=>({kind:'fixture' as const,id,revision:1,quote});
 
+// Offline fallback: preserve a quantity verbatim; never convert words to money.
+const numeral=/(?:\d+(?:[.,]\d+)*|(?:một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)(?:\s+(?:mươi|mốt|một|hai|ba|bốn|lăm|sáu|bảy|tám|chín)){0,2})/u;
+function quantity(label:RegExp,unit:RegExp,includeLabel=false){
+  const span=numeral.source+'\\s*'+unit.source+'(?!\\p{L})';
+  return new RegExp(label.source+'\\s+'+(includeLabel?span:'('+span+')'),'giu');
+}
+
 export const controlledTemplates={
   device_handover:{
     id:'device_handover',title:documentTypes.device_handover,version:'handover-demo-v1',
@@ -35,10 +42,10 @@ export const controlledTemplates={
       return gaps;
     },
     fields:{
-      duration:{label:'Thời hạn thuê',pattern:/(?:thuê(?: nhà| căn hộ| chung cư)?|thời hạn(?: thuê)?)(?: là| trong|:)?\s+(\d+\s*(?:tháng|năm|ngày))/giu},
-      price:{label:'Giá thuê',pattern:/(?:tiền thuê|giá thuê)(?: là|:)?\s+(\d+(?:[.,]\d+)*\s*(?:triệu|nghìn|đồng|VND)(?: đồng)?)/giu},
-      deposit:{label:'Đặt cọc',pattern:/(?:đặt )?cọc(?: là|:)?\s+\d+(?:[.,]\d+)*\s*(?:tháng|triệu|đồng|VND)/giu},
-      period:{label:'Kỳ tính',pattern:/(?:^|triệu|nghìn|đồng|VND|tính|tiền thuê|giá thuê)\s*((?:mỗi |hàng |hằng |một |\/\s*|theo )(?:tháng|năm|tuần|quý|ngày))/giu}
+      duration:{label:'Thời hạn thuê',pattern:quantity(/(?:thuê(?: nhà| căn hộ| chung cư)?|thời hạn(?: thuê)?)(?: là| trong|:)?/,/(?:tháng|năm|ngày)/)},
+      price:{label:'Giá thuê',pattern:quantity(/(?:tiền thuê|giá(?: thuê)?)(?: là|:)?/,/(?:triệu|nghìn|đồng|VND)(?: đồng)?/)},
+      deposit:{label:'Đặt cọc',pattern:quantity(/(?:đặt )?cọc(?: là| bằng|:)?/,/(?:tháng|triệu|đồng|VND)/,true)},
+      period:{label:'Kỳ tính',pattern:/(?:^|triệu|nghìn|đồng|VND|tính(?: cho)?|tiền thuê|giá thuê)\s*((?:mỗi |từng |hàng |hằng |một |\/\s*|theo )(?:tháng|năm|tuần|quý|ngày))/giu}
     }
   }
 } as const;
