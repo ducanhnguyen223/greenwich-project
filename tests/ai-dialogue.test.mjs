@@ -9,6 +9,16 @@ const first={type:'document',title:'Hợp đồng thuê nhà',quotes:['mười h
 const follow={type:'update',facts:[{key:'period',quote:'mỗi quý'}]};
 const stub=value=>({generate:async()=>JSON.stringify(value)});
 
+test('Vietnamese field labels and stable keys describe one fact, even across turns',async()=>{
+  const a=await intake({prompt:'Hợp đồng thuê nhà một năm, giá năm triệu, cọc bằng hai tháng.'},
+    stub({...first,quotes:[],facts:[{key:'Thời hạn thuê',quote:'một năm'},
+      {key:'giá thuê',quote:'năm triệu'},{key:'tiền cọc',quote:'hai tháng'}]}));
+  assert.deepEqual(a.details,{duration:'một năm',price:'năm triệu',deposit:'cọc bằng hai tháng'});
+  const b=await intake({context:a.context,message:'Bảy triệu mới đúng.'},
+    stub({type:'update',facts:[{key:'Giá thuê',quote:'Bảy triệu'}]}));
+  assert.deepEqual(b.options,['năm triệu','Bảy triệu']);
+});
+
 test('an unfamiliar genre gets its own plan, one material question and a verifiable follow-up',async()=>{
   const prompt='Tôi muốn nhắn để tìm lại chiếc ô xanh bị bỏ quên.';
   const plan={outline:['Vật thất lạc','Nơi thất lạc','Cách liên hệ'],optional:['Cách liên hệ'],

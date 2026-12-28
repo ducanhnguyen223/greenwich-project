@@ -102,7 +102,11 @@ export function conversation(context:Context,confirm=false) {
         }
       }
     }
-    for(const {key,quote} of context.annotations?.find(a=>a.index===index)?.facts??[]){
+    for(const {key:raw,quote} of context.annotations?.find(a=>a.index===index)?.facts??[]){
+      const name=raw.normalize('NFC').toLowerCase();
+      const key=(Object.keys(patterns) as Field[]).find(k=>k===name||labels[k]===name||
+        (template && 'fields' in template && k in template.fields &&
+          template.fields[k as keyof typeof template.fields].label.toLowerCase()===name))??raw;
       if(parsed.has(key)||!turn.includes(quote))continue;
       if(key==='date'&&!handoverDateSchema.safeParse(conversationDate(quote)).success)continue;
       if(key==='time'&&!validTime.test(quote))continue;
