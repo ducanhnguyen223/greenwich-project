@@ -15,6 +15,36 @@ async function client(t,provider){
   };
 }
 const path='documents/drafts';
+test('preserve a meeting verb shared with the title and reject a missing action',async t=>{
+  const source='Họp nhóm Mùa Thu lúc 14 giờ ngày 12/05/2027.';
+  let paragraphs=[source];
+  const post=await client(t,{generate:async()=>JSON.stringify({paragraphs})});
+  const context={title:'Thông báo họp',turns:['Thông báo '+source]};
+  const {request_digest}=await post({context,confirm:true});
+  assert.equal((await post({context,request_digest},path)).code,200);
+  const request={title:'Thông báo',turns:['Thông báo: Nhóm Trúc gửi hồ sơ.']};
+  paragraphs=['Nhóm Trúc hồ sơ.'];
+  const next=await post({context:request,confirm:true});
+  assert.equal((await post({context:request,request_digest:next.request_digest},path)).code,502);
+});
+test('reject actor swaps, moved negation, new duties and repeated claims even when all words occur in the input',async t=>{
+  let paragraphs=[];
+  const post=await client(t,{generate:async()=>JSON.stringify({paragraphs})});
+  for(const [source,changed] of [
+    ['Nhóm Lam gửi hồ sơ cho nhóm Sen.',['Nhóm Sen gửi hồ sơ cho nhóm Lam.']],
+    ['Nhóm Lam không gửi hồ sơ. Nhóm Sen gửi báo cáo.',['Nhóm Lam gửi hồ sơ. Nhóm Sen không gửi báo cáo.']],
+    ['Nhóm Lam phải gửi hồ sơ. Nhóm Sen nghỉ.',['Nhóm Lam gửi hồ sơ. Nhóm Sen phải nghỉ.']],
+    ['Nhóm Mây nghỉ làm.',['Nhóm Mây nghỉ làm.','Xin thông báo nhóm Mây nghỉ làm.']],
+    ['Nhóm Mây nghỉ làm.',['Nhóm Mây nghỉ làm. Nhóm Mây được nghỉ làm.']]
+  ]){
+    const context={title:'Thông báo',turns:['Thông báo: '+source]};
+    const {request_digest}=await post({context,confirm:true});
+    paragraphs=[source];
+    assert.equal((await post({context,request_digest},path)).code,200);
+    paragraphs=changed;
+    assert.equal((await post({context,request_digest},path)).code,502,source);
+  }
+});
 test('a general title cannot route a device record into flexible generation',async t=>{
   const post=await client(t);
   const context={title:'Thư',turns:['Lập biên bản bàn giao thiết bị cho nhóm Mẫu.']};

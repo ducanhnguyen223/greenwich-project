@@ -12,6 +12,14 @@ const cases = [
   ['Ghi biên bản cuộc họp nhóm vừa xong','Biên bản họp',[]],
   ['Tôi cần bàn giao công việc, không phải thiết bị','Biên bản bàn giao công việc',[]],
 ];
+test('explicit requested genre outranks an object mentioned in the body',async()=>{
+  const prompt='Thông báo: Nhóm Tulip gửi báo cáo cho nhóm Hồng ngày 29/03/2027.';
+  const provider={generate:async()=>JSON.stringify({type:'document',title:'Báo cáo',quotes:['Nhóm Tulip','nhóm Hồng']})};
+  const result=await intake({prompt},provider);
+  assert.equal(result.title,'Thông báo');
+  assert.equal(result.context.title,result.title);
+  assert.equal(result.context.turns[0],prompt);
+});
 test('recognition through HTTP does not require a registered template or trigger handover',async t=>{
   const app=createApp().listen(0,'127.0.0.1');
   t.after(()=>app.close());

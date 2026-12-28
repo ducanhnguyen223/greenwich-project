@@ -14,7 +14,13 @@ export function modelIntent(raw:string,value:unknown,request:string) {
   const {title,quotes}=suggestion.parse(value);
   checkMembers(raw,3);
   if(!quotes.every(q=>request.includes(q))) throw new Error();
-  return {type:'document' as const,title,quotes:[...new Set(quotes)]};
+  return {type:'document' as const,title:explicitTitle(request)??title,quotes:[...new Set(quotes)]};
+}
+
+function explicitTitle(input:string) {
+  const label=/^(?:(?:viết|soạn|lập)(?: giúp (?:tôi|mình))? )?(thông báo|(?:thư|lời|bài|bản tin|tin nhắn) [\p{L} -]{1,50})\s*:/iu
+    .exec(input.normalize('NFC').replace(/\s+/gu,' '))?.[1].trim();
+  if(label)return label[0].toLocaleUpperCase('vi-VN')+label.slice(1);
 }
 
 export const clarify = (question='Bạn cần viết giấy tờ để giải quyết việc gì?') =>
@@ -38,8 +44,8 @@ export function localIntent(request:string) {
   if (/không (?:cần|muốn|soạn|viết)|không phải (?!thiết bị|phòng |ngày |lúc )/iu.test(s)) return;
   const meeting=/(?:cuộc |buổi )?họp/iu.test(s);
   const template=selectTemplate(s);
-  const named=/^(?:(?:viết|soạn|lập)(?: giúp (?:tôi|mình))? )?((?:thư|lời|bài|bản tin|tin nhắn) [\p{L} -]{1,50}):/iu.exec(s);
-  if(named)return {type:'document' as const,title:named[1],quotes:[request.slice(request.indexOf(':')+1).trim()].filter(Boolean)};
+  const named=explicitTitle(s);
+  if(named)return {type:'document' as const,title:named,quotes:[request.slice(request.indexOf(':')+1).trim()].filter(Boolean)};
   const titles=[
     template && 'fields' in template && /hợp đồng/iu.test(s) && template.title,
     /(?:muốn|xin) nghỉ(?: phép| ngày| từ| việc riêng)(?=$|[^\p{L}])/iu.test(s) && 'Xin nghỉ phép',
