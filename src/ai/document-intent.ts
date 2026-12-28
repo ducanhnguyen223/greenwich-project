@@ -36,6 +36,8 @@ export function localIntent(request:string) {
   const s=request.normalize('NFC').replace(/\s+/gu,' ');
   if (/không (?:cần|muốn|soạn|viết)|không phải (?!thiết bị|phòng |ngày |lúc )/iu.test(s)) return;
   const meeting=/(?:cuộc |buổi )?họp/iu.test(s);
+  const named=/^(?:(?:viết|soạn|lập)(?: giúp (?:tôi|mình))? )?((?:thư|lời|bài|bản tin|tin nhắn) [\p{L} -]{1,50}):/iu.exec(s);
+  if(named)return {type:'document' as const,title:named[1],quotes:[request.slice(request.indexOf(':')+1).trim()].filter(Boolean)};
   const titles=[
     /thuê (?:nhà|căn hộ|chung cư)/iu.test(s) && /hợp đồng/iu.test(s) && 'Hợp đồng thuê nhà',
     /(?:muốn|xin) nghỉ(?: phép| ngày| từ| việc riêng)(?=$|[^\p{L}])/iu.test(s) && 'Xin nghỉ phép',

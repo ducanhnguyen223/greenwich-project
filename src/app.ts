@@ -9,6 +9,7 @@ import { buildHandoverDocx } from './handover-docx.ts';
 import { convertDocxToPdf, PdfConversionError } from './pdf-converter.ts';
 import { createHandoverReviewStore } from './handover-review.ts';
 import { intake } from './ai/intake.ts';
+import { flexibleDraft } from './ai/flexible-draft.ts';
 import { ProviderError, type AiProvider } from './ai/provider.ts';
 
 const fail = (res: Response, status: number, code: string, message: string) =>
@@ -44,6 +45,10 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
   app.post('/api/intake', jsonBody, async (req: Request, res: Response) => {
     const result = await intake(req.body, intakeProvider);
     res.status(result.status === 'invalid_input' ? 422 : 200).json(result);
+  });
+  app.post('/api/documents/drafts',jsonBody,async(req:Request,res:Response)=>{
+    const result=await flexibleDraft(req.body,intakeProvider);
+    res.status(result.status==='review_required'?200:422).json(result);
   });
   app.post('/api/handovers/validate', jsonBody, (req: Request, res: Response) => {
     const result = validateHandoverInput(req.body);
