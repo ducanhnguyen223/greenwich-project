@@ -12,7 +12,7 @@ const stub=value=>({generate:async()=>JSON.stringify(value)});
 test('Vietnamese field labels and stable keys describe one fact, even across turns',async()=>{
   const a=await intake({prompt:'Hợp đồng thuê nhà một năm, giá năm triệu, cọc bằng hai tháng.'},
     stub({...first,quotes:[],facts:[{key:'Thời hạn thuê',quote:'một năm'},
-      {key:'giá thuê',quote:'năm triệu'},{key:'tiền cọc',quote:'hai tháng'}]}));
+      {key:'giá thuê',quote:'năm triệu'},{key:'tiền đặt cọc',quote:'hai tháng'}]}));
   assert.deepEqual(a.details,{duration:'một năm',price:'năm triệu',deposit:'cọc bằng hai tháng'});
   const b=await intake({context:a.context,message:'Bảy triệu mới đúng.'},
     stub({type:'update',facts:[{key:'Giá thuê',quote:'Bảy triệu'}]}));
@@ -22,7 +22,7 @@ test('Vietnamese field labels and stable keys describe one fact, even across tur
 test('an unfamiliar genre gets its own plan, one material question and a verifiable follow-up',async()=>{
   const prompt='Tôi muốn nhắn để tìm lại chiếc ô xanh bị bỏ quên.';
   const plan={outline:['Vật thất lạc','Nơi thất lạc','Cách liên hệ'],optional:['Cách liên hệ'],
-    missing:['Nơi thất lạc'],sourceRequired:false};
+    missing:['Nơi thất lạc','Cách liên hệ','Vật thất lạc'],sourceRequired:false};
   const a=await intake({prompt},stub({type:'document',title:'Tin tìm đồ',quotes:[],
     facts:[{key:'Vật thất lạc',quote:'chiếc ô xanh'}],plan}));
   assert.equal(a.next,'clarify');
@@ -46,6 +46,17 @@ test('a model cannot disable controlled checks or grant export permissions',asyn
   assert.equal(a.next,'clarify');
   assert.notDeepEqual(a.plan.outline,plan.outline);
   await assert.rejects(intake({prompt},stub({...first,plan:{...plan,export:true}})),{code:'invalid_response'});
+});
+
+test('an answer to a pending question has context even when no named facts were extracted',async()=>{
+  const plan={outline:['Đồ vật','Địa điểm'],optional:[],missing:['Nơi mất'],sourceRequired:false};
+  const a=await intake({prompt:'Tìm thẻ xe giúp mình.'},stub({type:'document',title:'Tin tìm thẻ',quotes:[],plan}));
+  const b=await intake({context:a.context,message:'Tại sân C.'},{generate:async({input})=>{
+    assert.deepEqual(JSON.parse(input).missing,['Nơi mất']);
+    assert.equal(JSON.parse(input).initial,'Tìm thẻ xe giúp mình.');
+    return JSON.stringify({type:'update',facts:[{key:'Nơi mất',quote:'sân C'}],plan});
+  }});
+  assert.equal(b.next,'confirm');
 });
 
 test('a contextual turn uses only the current request and relevant facts; confirmation does not call AI',async()=>{

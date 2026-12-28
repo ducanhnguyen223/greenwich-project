@@ -79,10 +79,12 @@ export function conversation(context:Context,confirm=false) {
     const replacement=roomEdit(turn,rooms?.[0]);
     if(rooms && replacement && !rooms.includes(replacement))rooms.push(replacement);
     const parsed=new Set<string>();
+    const spans:string[]=[];
     if(replacement)parsed.add('room');
     for(const key of Object.keys(patterns) as Field[]){
       for(const m of turn.matchAll(patterns[key]!)){
         parsed.add(key);
+        spans.push(m[0]);
         const quote=m[1]??m[0];
         if(key==='date' && !handoverDateSchema.safeParse(conversationDate(quote)).success ||
            key==='time' && !validTime.test(quote)){
@@ -108,6 +110,7 @@ export function conversation(context:Context,confirm=false) {
         (template && 'fields' in template && k in template.fields &&
           template.fields[k as keyof typeof template.fields].label.toLowerCase()===name))??raw;
       if(parsed.has(key)||!turn.includes(quote))continue;
+      if(!Object.hasOwn(patterns,key) && turn.split(quote).length===2 && spans.some(span=>span.includes(quote)))continue;
       if(key==='date'&&!handoverDateSchema.safeParse(conversationDate(quote)).success)continue;
       if(key==='time'&&!validTime.test(quote))continue;
       const items=values.get(key)??[];
@@ -127,7 +130,7 @@ export function conversation(context:Context,confirm=false) {
   if(gap)return {...state,next:'clarify',question:'Bạn muốn thay '+labels[gap]+' bằng thông tin nào?'};
   if(plan.missing.includes('kỳ tính tiền thuê'))
     return {...state,next:'clarify',question:'Giá '+details.price+' được tính theo tháng hay theo kỳ nào khác?'};
-  if(plan.missing.length)return {...state,next:'clarify',question:'Bạn bổ sung giúp mình '+plan.missing.join(' và ')+' nhé?'};
+  if(plan.missing.length)return {...state,next:'clarify',question:'Bạn bổ sung giúp mình '+plan.missing.slice(0,2).join(' và ')+' nhé?'};
   if(confirm && !plan.draftBlocks.length)
     return {...state,next:'confirmed',request_digest:createHash('sha256').update(JSON.stringify(context)).digest('hex')};
   return {...state,next:confirm?'confirmed':'confirm'};
@@ -148,7 +151,9 @@ export async function continueConversation(body:unknown,provider?:AiProvider){
     if(provider){
       const current=conversation(context);
       if(current.status!=='recognized'||current.next==='choose')return invalid;
-      const update=await interpretReply(provider,context.title,current.details,message,current.plan.missing);
+      const initial=!Object.keys(current.details).length && context.annotations?.[0]?.index===0 ?
+        String(context.turns[0]):undefined;
+      const update=await interpretReply(provider,context.title,current.details,message,current.plan.missing,initial);
       if(!update)return {status:'new_request' as const,request:message};
       (context.annotations??=[]).push({index:context.turns.length,facts:update.facts,...(update.plan?{plan:update.plan}:{})});
     }
