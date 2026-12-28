@@ -2,6 +2,7 @@ import {z} from 'zod';
 import {conversationDate,handoverDateSchema} from '../handover-date.ts';
 import {conversationText, handoverTextSchema as text} from '../handover-text.ts';
 import {localIntent, softwareRequest} from './document-intent.ts';
+import {documentPlan} from './document-plan.ts';
 
 const selection=z.strictObject({pick:text});
 const contextSchema=z.strictObject({
@@ -34,12 +35,13 @@ const rental={
 };
 
 // Replay user evidence instead of trusting a client-supplied summary or approval.
-export function conversation(context:Context) {
+export function conversation(context:Context,confirm=false) {
   const {title,turns}=context;
   if(typeof turns[0]!=='string'||turns.length>32||
      turns.reduce((n,t)=>n+(typeof t==='string'?t.length:t.pick.length),0)>8000) return invalid;
-  const rent=/thuê (?:nhà|căn hộ|chung cư)/iu.test(title);
-  const patterns:Partial<Record<Field,RegExp>>=rent?rental:/họp/iu.test(title)?meeting:{};
+  const subject=title+'\n'+turns[0];
+  const rent=/thuê (?:nhà|căn hộ|chung cư)/iu.test(subject);
+  const patterns:Partial<Record<Field,RegExp>>=rent?rental:/họp/iu.test(subject)?meeting:{};
   const values=new Map<Field,string[]>();
   const missing=new Set<Field>();
   const conflict=()=>[...values].find(([,items])=>items.length>1);
@@ -74,14 +76,19 @@ export function conversation(context:Context) {
     }
   }
   const details=Object.fromEntries([...values].filter(([,v])=>v.length===1).map(([k,v])=>[k,v[0]]));
-  const state={status:'recognized' as const,context,title,details};
   const pending=conflict();
+  const plan=documentPlan(context,details,!!pending||missing.size>0,confirm);
+  const state={status:'recognized' as const,context,title,details,plan};
+  if(confirm && (pending||missing.size||plan.missing.length))return invalid;
   if(pending)return {...state,next:'choose',options:pending[1],question:'Bạn muốn dùng '+labels[pending[0]]+' nào?'};
+  if(plan.missing.includes('chỗ trống trong yêu cầu gốc'))
+    return {...state,next:'clarify',question:'Bạn sửa chỗ trống trong yêu cầu gốc rồi gửi lại nhé.'};
   const gap=[...missing][0];
   if(gap)return {...state,next:'clarify',question:'Bạn muốn thay '+labels[gap]+' bằng thông tin nào?'};
   if(rent && details.price && !details.period)
     return {...state,next:'clarify',question:'Giá '+details.price+' được tính theo tháng hay theo kỳ nào khác?'};
-  return {...state,next:'confirm'};
+  if(plan.missing.length)return {...state,next:'clarify',question:'Bạn bổ sung giúp mình '+plan.missing.join(' và ')+' nhé?'};
+  return {...state,next:confirm?'confirmed':'confirm'};
 }
 
 export function continueConversation(body:unknown){
@@ -96,10 +103,6 @@ export function continueConversation(body:unknown){
       return {status:'new_request' as const,request:message};
     context.turns.push(message);
   }else if('pick' in result.data)context.turns.push({pick:result.data.pick});
-  else{
-    const state=conversation(context);
-    if(state.status==='invalid_input'||state.next!=='confirm')return invalid;
-    return {...state,next:'confirmed'};
-  }
+  else return conversation(context,true);
   return conversation(context);
 }
