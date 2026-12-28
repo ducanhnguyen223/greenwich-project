@@ -1,5 +1,6 @@
 import {conversationDate,handoverDateSchema} from '../handover-date.ts';
 import {selectTemplate} from '../controlled-templates.ts';
+import {templateEvidence} from './evidence.ts';
 
 export type UserContext={title:string,turns:(string|{pick:string})[]};
 
@@ -31,9 +32,10 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
   if(unresolved)draftBlocks.push('dữ kiện cần đối chiếu');
   if(controlled)draftBlocks.push('mẫu và nguồn chưa kiểm chứng');
   if(!confirmed)draftBlocks.push('chưa xác nhận thông tin');
-  const preview=selected && 'fields' in selected && confirmed && !unresolved && !missing.length?
+  const source=selected && templateEvidence(selected,new Date().toISOString().slice(0,10));
+  const preview=selected && source && 'fields' in selected && confirmed && !unresolved && !missing.length?
     Object.entries(selected.fields).flatMap(([key,f])=>details[key]?[f.label+': '+details[key]]:[]):[];
-  const template=selected && {id:selected.id,version:selected.version,source:selected.source,prompt:selected.prompt,preview};
+  const template=selected && source && {id:selected.id,version:selected.version,source,prompt:selected.prompt,preview};
   return {mode:controlled?'controlled':'flexible',sourceRequired:controlled,...(template?{template}:{}),
     outline,optional,missing,draftBlocks,exportBlocks:[...draftBlocks,'chưa duyệt phiên bản văn bản']};
 }
