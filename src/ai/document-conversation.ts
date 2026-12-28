@@ -26,10 +26,10 @@ const localKey=randomBytes(32);
 const proof=({title,turns,annotations}:Context)=>createHmac('sha256',localKey)
   .update(JSON.stringify([title,turns,annotations])).digest('hex');
 
-export function startConversation(title:string,prompt:string,facts?:z.infer<typeof annotation>['facts']){
+export function startConversation(title:string,prompt:string,analysis?:Omit<z.infer<typeof annotation>,'index'>){
   const context:Context={title,turns:[prompt]};
-  if(facts){
-    context.annotations=[{index:0,facts}];
+  if(analysis){
+    context.annotations=[{index:0,...analysis}];
     context.proof=proof(context);
   }
   return conversation(context);
@@ -144,9 +144,9 @@ export async function continueConversation(body:unknown,provider?:AiProvider){
     if(provider){
       const current=conversation(context);
       if(current.status!=='recognized'||current.next==='choose')return invalid;
-      const update=await interpretReply(provider,context.title,current.details,message);
+      const update=await interpretReply(provider,context.title,current.details,message,current.plan.missing);
       if(!update)return {status:'new_request' as const,request:message};
-      (context.annotations??=[]).push({index:context.turns.length,facts:update.facts});
+      (context.annotations??=[]).push({index:context.turns.length,facts:update.facts,...(update.plan?{plan:update.plan}:{})});
     }
     context.turns.push(message);
   }else if('pick' in result.data)context.turns.push({pick:result.data.pick});

@@ -9,6 +9,35 @@ const first={type:'document',title:'Hợp đồng thuê nhà',quotes:['mười h
 const follow={type:'update',facts:[{key:'period',quote:'mỗi quý'}]};
 const stub=value=>({generate:async()=>JSON.stringify(value)});
 
+test('an unfamiliar genre gets its own plan, one material question and a verifiable follow-up',async()=>{
+  const prompt='Tôi muốn nhắn để tìm lại chiếc ô xanh bị bỏ quên.';
+  const plan={outline:['Vật thất lạc','Nơi thất lạc','Cách liên hệ'],optional:['Cách liên hệ'],
+    missing:['Nơi thất lạc'],sourceRequired:false};
+  const a=await intake({prompt},stub({type:'document',title:'Tin tìm đồ',quotes:[],
+    facts:[{key:'Vật thất lạc',quote:'chiếc ô xanh'}],plan}));
+  assert.equal(a.next,'clarify');
+  assert.deepEqual(a.plan.outline,plan.outline);
+  assert.match(a.question,/Nơi thất lạc/);
+  assert.doesNotMatch(a.question,/Cách liên hệ/);
+  const b=await intake({context:a.context,message:'Tại sân ga Mộc.'},stub({type:'update',plan,
+    facts:[{key:'Nơi thất lạc',quote:'sân ga Mộc'}]}));
+  assert.equal(b.next,'confirm');
+  assert.deepEqual(b.plan.missing,[]);
+  assert.equal(b.plan.origin,'model');
+  assert.ok((await intake({context:b.context,confirm:true})).request_digest);
+  b.context.annotations[0].plan.outline=['Một mục giả'];
+  assert.equal((await intake({context:b.context,confirm:true})).status,'invalid_input');
+});
+
+test('a model cannot disable controlled checks or grant export permissions',async()=>{
+  const plan={outline:['Bố cục tùy ý'],optional:[],missing:[],sourceRequired:false};
+  const a=await intake({prompt},stub({...first,plan}));
+  assert.equal(a.plan.mode,'controlled');
+  assert.equal(a.next,'clarify');
+  assert.notDeepEqual(a.plan.outline,plan.outline);
+  await assert.rejects(intake({prompt},stub({...first,plan:{...plan,export:true}})),{code:'invalid_response'});
+});
+
 test('a contextual turn uses only the current request and relevant facts; confirmation does not call AI',async()=>{
   const a=await intake({prompt},stub(first));
   assert.equal(a.details.price,'mười hai triệu');

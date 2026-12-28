@@ -301,7 +301,7 @@ export async function intake(body: unknown, provider?: AiProvider) {
     // An explicitly unresolved recipient and fully parsed list need no model guess.
     const result = provider && !listed?.pendingParty ? await extract(prompt,provider) : listed ?? offline(prompt);
     if ('title' in result)
-      return {...startConversation(result.title,prompt,'facts' in result&&Array.isArray(result.facts)?result.facts:undefined),quotes:result.quotes,request:prompt};
+      return {...startConversation(result.title,prompt,result.analysis),quotes:result.quotes,request:prompt};
     if (result.type==='unknown' || result.type==='unsupported') return clarify();
     if (provider && localIntent(prompt)) return clarify('Bạn cần lập văn bản cho việc gì? Mình chưa xác định chắc loại văn bản.');
     const rows = result.type === 'multiple_items' && Object.keys(result.answers).length > 0;
