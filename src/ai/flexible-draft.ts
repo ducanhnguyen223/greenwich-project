@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {handoverTextSchema as text} from '../handover-text.ts';
 import {draftContentDigest,type DraftContent} from '../handover-draft.ts';
 import {checkMembers} from './candidate.ts';
-import {conversation,continueConversation} from './document-conversation.ts';
+import {conversation,continueConversation,roomEdit} from './document-conversation.ts';
 import type {UserContext} from './document-plan.ts';
 import {ProviderError,type AiProvider} from './provider.ts';
 
@@ -63,7 +63,8 @@ function effectiveMessages(context:UserContext){
     const previous=conversation({...context,turns:context.turns.slice(0,index)});
     if(!('options' in previous)||!Array.isArray(previous.options)||previous.options.length!==2)return;
     const [old,proposed]=previous.options;
-    const edit=lines.pop()?.replace(/^(?:đổi|chuyển|sửa)(?: sang| thành| lại)?\s+/iu,'');
+    const last=lines.pop()??'';
+    const edit=roomEdit(last,old)??last.replace(/^(?:đổi|chuyển|sửa)(?: sang| thành| lại)?\s+/iu,'');
     if(!edit?.startsWith(proposed)||!/^($|[.,;!\n])/u.test(edit.slice(proposed.length)))return;
     const original=lines.join('\n');
     if(original.split(old).length!==2)return;
@@ -77,7 +78,7 @@ function effectiveMessages(context:UserContext){
 export async function flexibleDraft(value:unknown,provider?:AiProvider) {
   const parsed=input.safeParse(value);
   if(!parsed.success)return blocked;
-  const result=continueConversation({context:parsed.data.context,confirm:true});
+  const result=await continueConversation({context:parsed.data.context,confirm:true});
   if(result.status!=='recognized' || !('request_digest' in result) || result.request_digest!==parsed.data.request_digest ||
      result.plan.mode!=='flexible'||result.plan.draftBlocks.length)return blocked;
   const {context,title}=result;

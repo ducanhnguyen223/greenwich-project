@@ -11,11 +11,13 @@ test('provider title and quotes do not erase the rest of a long message on follo
   let calls=0;
   const provider={generate:async()=>{
     calls++;
+    if(calls===2)return JSON.stringify({type:'update',facts:[{key:'Khách mời',quote:'nhóm thiết kế'}]});
     return JSON.stringify({type:'document',title:'Thông báo cuộc họp',quotes:['9 giờ']});
   }};
   const first=await intake({prompt},provider);
   const next=await intake({context:first.context,message:'Mời thêm nhóm thiết kế.'},provider);
-  assert.equal(calls,1);
+  assert.equal(calls,2);
+  assert.equal(next.details['Khách mời'],'nhóm thiết kế');
   assert.equal(next.next,'confirm');
   assert.equal(next.context.turns[0],prompt);
   assert.equal(next.details.room,'phòng A');

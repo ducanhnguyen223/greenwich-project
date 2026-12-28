@@ -1,15 +1,17 @@
-import {createHash} from 'node:crypto';
+import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {z} from 'zod';
 import {conversationDate,handoverDateSchema} from '../handover-date.ts';
 import {conversationText, handoverTextSchema as text} from '../handover-text.ts';
-import {localIntent, softwareRequest} from './document-intent.ts';
+import {annotation,interpretReply,localIntent,softwareRequest} from './document-intent.ts';
+import type {AiProvider} from './provider.ts';
 import {documentPlan} from './document-plan.ts';
 import {selectTemplate} from '../controlled-templates.ts';
 
 const selection=z.strictObject({pick:text});
 const contextSchema=z.strictObject({
   title:text.refine(v=>v.length<=120 && !/[\r\n<>]/u.test(v)),
-  turns:z.array(z.union([conversationText,selection])).min(1).max(32)
+  turns:z.array(z.union([conversationText,selection])).min(1).max(32),
+  annotations:z.array(annotation).max(32).optional(),proof:z.string().length(64).optional()
 });
 const reply=z.union([
   z.strictObject({context:contextSchema,message:conversationText}),
@@ -18,17 +20,38 @@ const reply=z.union([
 ]);
 type Context=z.infer<typeof contextSchema>;
 const invalid={status:'invalid_input' as const};
+// Model annotations travel through the browser. Bind them to this local process
+// and transcript; this proves neither approval nor the truth of a model claim.
+const localKey=randomBytes(32);
+const proof=({title,turns,annotations}:Context)=>createHmac('sha256',localKey)
+  .update(JSON.stringify([title,turns,annotations])).digest('hex');
+
+export function startConversation(title:string,prompt:string,analysis?:Omit<z.infer<typeof annotation>,'index'>){
+  const context:Context={title,turns:[prompt]};
+  if(analysis){
+    context.annotations=[{index:0,...analysis}];
+    context.proof=proof(context);
+  }
+  return conversation(context);
+}
 
 const labels={
   date:'ngày họp',time:'giờ họp',room:'phòng họp',
   duration:'thời hạn thuê',price:'giá thuê',deposit:'tiền cọc',period:'kỳ tính tiền thuê'
 };
 type Field=keyof typeof labels;
+const validTime=/^(?:[01]?\d|2[0-3])(?:\s*giờ\s*|:|h)(?:[0-5]?\d)?$/iu;
 const meeting={
   date:/(?<!\d)\d{1,2}\/\d{1,2}\/\d{4}(?!\d)/gu,
   time:/(?<!\d)\d{1,2}(?:\s*giờ(?:\s*\d{1,2})?|:\d{2}|h\d{0,2})(?![\p{L}\d])/giu,
   room:/phòng\s+(?:họp\s+)?[A-Z0-9][\w-]*(?![\p{L}\d])/giu
 };
+
+export function roomEdit(turn:string,previous:string|undefined){
+  const prefix=previous?.match(/^phòng (?:họp )?/iu)?.[0];
+  const match=/^(?:đổi|chuyển|sửa)(?: địa điểm| phòng)? (?:sang|thành|qua) ([a-z\d][\w-]{0,12})(?![\p{L}\d])(?: nhé)?(?:, (?:giờ|ngày) (?:vẫn )?(?:như cũ|giữ nguyên))?[.!]?$/iu.exec(turn);
+  if(prefix && match && /^(?:[A-Z]|[A-Z]*\d[\w-]*)$/u.test(match[1]))return prefix+match[1];
+}
 
 // Replay user evidence instead of trusting a client-supplied summary or approval.
 export function conversation(context:Context,confirm=false) {
@@ -41,10 +64,10 @@ export function conversation(context:Context,confirm=false) {
   const patterns:Partial<Record<Field,RegExp>>=template && 'fields' in template?
     Object.fromEntries(Object.entries(template.fields).map(([key,f])=>[key,f.pattern])):
     /họp/iu.test(subject)&&!cancellation?meeting:{};
-  const values=new Map<Field,string[]>();
+  const values=new Map<string,string[]>();
   const missing=new Set<Field>();
   const conflict=()=>[...values].find(([,items])=>items.length>1);
-  for(const turn of turns){
+  for(const [index,turn] of turns.entries()){
     const pending=conflict();
     if(typeof turn!=='string'){
       if(!pending||!pending[1].includes(turn.pick))return invalid;
@@ -52,11 +75,19 @@ export function conversation(context:Context,confirm=false) {
       continue;
     }
     if(pending)return invalid;
+    const rooms=values.get('room');
+    const replacement=roomEdit(turn,rooms?.[0]);
+    if(rooms && replacement && !rooms.includes(replacement))rooms.push(replacement);
+    const parsed=new Set<string>();
+    const spans:string[]=[];
+    if(replacement)parsed.add('room');
     for(const key of Object.keys(patterns) as Field[]){
       for(const m of turn.matchAll(patterns[key]!)){
+        parsed.add(key);
+        spans.push(m[0]);
         const quote=m[1]??m[0];
         if(key==='date' && !handoverDateSchema.safeParse(conversationDate(quote)).success ||
-           key==='time' && !/^(?:[01]?\d|2[0-3])(?:\s*giờ\s*|:|h)(?:[0-5]?\d)?$/iu.test(quote)){
+           key==='time' && !validTime.test(quote)){
           missing.add(key);
           continue;
         }
@@ -73,37 +104,62 @@ export function conversation(context:Context,confirm=false) {
         }
       }
     }
+    for(const {key:raw,quote} of context.annotations?.find(a=>a.index===index)?.facts??[]){
+      const name=raw.normalize('NFC').toLowerCase();
+      const key=(Object.keys(patterns) as Field[]).find(k=>k===name||labels[k]===name||
+        (template && 'fields' in template && k in template.fields &&
+          template.fields[k as keyof typeof template.fields].label.toLowerCase()===name))??raw;
+      if(parsed.has(key)||!turn.includes(quote))continue;
+      if(!Object.hasOwn(patterns,key) && turn.split(quote).length===2 && spans.some(span=>span.includes(quote)))continue;
+      if(key==='date'&&!handoverDateSchema.safeParse(conversationDate(quote)).success)continue;
+      if(key==='time'&&!validTime.test(quote))continue;
+      const items=values.get(key)??[];
+      if(!items.includes(quote))items.push(quote);
+      values.set(key,items);
+    }
   }
   const details=Object.fromEntries([...values].filter(([,v])=>v.length===1).map(([k,v])=>[k,v[0]]));
   const pending=conflict();
   const plan=documentPlan(context,details,!!pending||missing.size>0,confirm);
   const state={status:'recognized' as const,context,title,details,plan};
   if(confirm && (pending||missing.size||plan.missing.length))return invalid;
-  if(pending)return {...state,next:'choose',options:pending[1],question:'Bạn muốn dùng '+labels[pending[0]]+' nào?'};
+  if(pending)return {...state,next:'choose',options:pending[1],question:'Bạn muốn dùng '+(labels[pending[0] as Field]??pending[0])+' nào?'};
   if(plan.missing.includes('chỗ trống trong yêu cầu gốc'))
     return {...state,next:'clarify',question:'Bạn sửa chỗ trống trong yêu cầu gốc rồi gửi lại nhé.'};
   const gap=[...missing][0];
   if(gap)return {...state,next:'clarify',question:'Bạn muốn thay '+labels[gap]+' bằng thông tin nào?'};
   if(plan.missing.includes('kỳ tính tiền thuê'))
     return {...state,next:'clarify',question:'Giá '+details.price+' được tính theo tháng hay theo kỳ nào khác?'};
-  if(plan.missing.length)return {...state,next:'clarify',question:'Bạn bổ sung giúp mình '+plan.missing.join(' và ')+' nhé?'};
+  if(plan.missing.length)return {...state,next:'clarify',question:'Bạn bổ sung giúp mình '+plan.missing.slice(0,2).join(' và ')+' nhé?'};
   if(confirm && !plan.draftBlocks.length)
     return {...state,next:'confirmed',request_digest:createHash('sha256').update(JSON.stringify(context)).digest('hex')};
   return {...state,next:confirm?'confirmed':'confirm'};
 }
 
-export function continueConversation(body:unknown){
+export async function continueConversation(body:unknown,provider?:AiProvider){
   const result=reply.safeParse(body);
   if(!result.success)return invalid;
   const {context}=result.data;
+  if(context.annotations?context.proof!==proof(context):context.proof!==undefined)return invalid;
   if('message' in result.data){
     const message=result.data.message;
     const topic=localIntent(message);
     if((topic && topic.title!==localIntent(String(context.turns[0]))?.title) ||
        softwareRequest(message) || /bàn giao (?:thiết bị|\d+ chiếc)|(?:chuyển sang|thay vào đó|đổi ý)[,: ]+(?:viết|soạn|lập)/iu.test(message))
       return {status:'new_request' as const,request:message};
+    if(context.turns.length>=32||context.turns.reduce((n,t)=>n+(typeof t==='string'?t.length:t.pick.length),message.length)>8000)return invalid;
+    if(provider){
+      const current=conversation(context);
+      if(current.status!=='recognized'||current.next==='choose')return invalid;
+      const initial=!Object.keys(current.details).length && context.annotations?.[0]?.index===0 ?
+        String(context.turns[0]):undefined;
+      const update=await interpretReply(provider,context.title,current.details,message,current.plan.missing,initial);
+      if(!update)return {status:'new_request' as const,request:message};
+      (context.annotations??=[]).push({index:context.turns.length,facts:update.facts,...(update.plan?{plan:update.plan}:{})});
+    }
     context.turns.push(message);
   }else if('pick' in result.data)context.turns.push({pick:result.data.pick});
   else return conversation(context,true);
+  if(context.annotations)context.proof=proof(context);
   return conversation(context);
 }
