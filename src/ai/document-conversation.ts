@@ -121,6 +121,7 @@ export function conversation(context:Context,confirm=false) {
   const details=Object.fromEntries([...values].filter(([,v])=>v.length===1).map(([k,v])=>[k,v[0]]));
   const pending=conflict();
   const plan=documentPlan(context,details,!!pending||missing.size>0,confirm);
+  if(plan.leaveDay && !Object.values(details).includes(plan.leaveDay))details['ngày nghỉ']??=plan.leaveDay;
   const state={status:'recognized' as const,context,title,details,plan};
   if(confirm && (pending||missing.size||plan.missing.length))return invalid;
   if(pending)return {...state,next:'choose',options:pending[1],question:'Bạn muốn dùng '+(labels[pending[0] as Field]??pending[0])+' nào?'};

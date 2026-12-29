@@ -19,6 +19,7 @@ export const factPrompt='Thêm "facts":[{"key":"nhãn ngắn","quote":"cụm ngu
   'Đề xuất 2–6 mục đúng loại văn bản, chỉ tên mục. Nếu có thể viết nháp hữu ích ngay thì missing=[]; '+
   'chỉ hỏi tối đa hai dữ kiện cốt lõi mà nếu thiếu sẽ làm sai mục đích văn bản, '+
   'không hỏi lại điều đã biết hoặc điều tùy chọn. Thiếu tên, chữ ký, lời kết thường chỉ là optional. '+
+  'Nếu xin nghỉ một ngày cụ thể, trích ngày đó với key "ngày nghỉ", không yêu cầu hai mốc thời gian. '+
   'sourceRequired=true nếu cần căn cứ hoặc tạo nghĩa vụ. Không điền nội dung thay người dùng. ';
 
 const update=z.strictObject({type:z.literal('update'),facts,plan});

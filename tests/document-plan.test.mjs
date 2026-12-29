@@ -2,6 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {intake} from '../src/ai/intake.ts';
 
+test('an explicit day of leave resolves redundant date questions but not an open range',async()=>{
+  const view=(prompt,missing=['ngày bắt đầu','ngày kết thúc nghỉ'])=>intake({prompt},{
+    generate:async()=>JSON.stringify({type:'document',title:'Đơn xin nghỉ phép',quotes:[],
+      plan:{outline:['Thời gian nghỉ'],optional:[],missing,sourceRequired:false}})
+  });
+  const prompt='Viết đơn gửi quản lý. Tôi xin nghỉ ngày 18/06/2027 vì việc gia đình.';
+  const ready=await view(prompt);
+  assert.equal(ready.next,'confirm');
+  assert.equal(ready.details['ngày nghỉ'],'18/06/2027');
+  assert.ok((await intake({context:ready.context,confirm:true})).request_digest);
+  assert.equal((await view(prompt,['ngày bắt đầu và ngày kết thúc nghỉ'])).next,'confirm');
+  const other=await view(prompt,['Ngày bắt đầu nghỉ','người nhận']);
+  assert.deepEqual(other.plan.missing,['người nhận']);
+  for(const request of ['Xin nghỉ từ ngày 17/06/2027.', 'Đơn viết ngày 17/06/2027, tôi muốn xin nghỉ.',
+    'Tôi không nghỉ ngày 17/06/2027.', 'Xin nghỉ ngày 31/02/2027.']){
+    assert.equal((await view(request)).next,'clarify',request);
+  }
+});
+
 test('leave: ask for dates, not a reason or employer; a valid reply unlocks only fact confirmation',async()=>{
   const start=await intake({prompt:'Soạn đơn xin nghỉ phép gửi quản lý.'});
   assert.equal(start.next,'clarify');
