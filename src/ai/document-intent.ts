@@ -14,7 +14,8 @@ export const annotation=z.strictObject({index:z.number().int().min(0).max(31),fa
 export type Annotation=z.infer<typeof annotation>;
 export const factPrompt='Thêm "facts":[{"key":"nhãn ngắn","quote":"cụm nguyên văn"}]. '+
   'Chỉ trích từ tin mới, giữ nguyên chữ số, số viết bằng chữ và đơn vị. Không tự điền hoặc đổi đơn vị. '+
-  'Dùng khóa ổn định date, time, room cho ngày giờ phòng họp; duration, price, deposit, period cho thời hạn, giá, cọc, kỳ tính tiền thuê. '+
+  'Dùng date cho ngày, time cho giờ hẹn, room cho địa điểm trong mọi văn bản. Tách ngày và giờ thành hai cụm. '+
+  'Dùng duration, price, deposit, period cho thời hạn, giá, cọc, kỳ tính tiền thuê. '+
   'Dữ kiện khác dùng nhãn tiếng Việt riêng theo nghĩa; không coi điều bị phủ định là dữ kiện khẳng định. '+
   'Thêm "plan":{"outline":["tiêu đề mục"],"optional":[],"missing":[],"sourceRequired":false}. '+
   'Đề xuất 2–6 mục đúng loại văn bản, chỉ tên mục. Nếu có thể viết nháp hữu ích ngay thì missing=[]; '+
@@ -24,6 +25,8 @@ export const factPrompt='Thêm "facts":[{"key":"nhãn ngắn","quote":"cụm ngu
   'bám vào việc người dùng đang làm, chỉ hỏi phần còn thiếu. Không xin thông tin bí mật. '+
   'Phân biệt chủ đề được nhắc đến với việc thực sự cần làm. Không ép theo mẫu. '+
   'Giữ cả người viết, người nhận, việc muốn nhờ và chi tiết đã nêu trong facts nếu có. '+
+  'Mỗi người có nhãn theo vai trò riêng. Trích đủ giờ kèm buổi và ngày tương đối, giữ cả khi không cần hỏi thêm. '+
+  'Không bỏ dữ kiện khỏi facts chỉ vì đã nêu trong quotes. Không dùng tên bị bác bỏ làm người nhận. '+
   'Nếu xin nghỉ một ngày cụ thể, trích ngày đó với key "ngày nghỉ", không yêu cầu hai mốc thời gian. '+
   'sourceRequired=true nếu cần căn cứ hoặc tạo nghĩa vụ. Không điền nội dung thay người dùng. ';
 

@@ -3,6 +3,57 @@ import assert from 'node:assert/strict';
 import {intake} from '../src/ai/intake.ts';
 import {flexibleDraft} from '../src/ai/flexible-draft.ts';
 
+test('changing a time may repeat the unchanged day but cannot silently replace another fact',async()=>{
+  const stub=value=>({generate:async()=>JSON.stringify(value)});
+  const prompt='Tôi là Vân, nhắn cô Hà xin đổi lịch sang 4 giờ chiều thứ sáu tại phòng Lam.';
+  const a=await intake({prompt},stub({type:'document',title:'Tin nhắn',quotes:[],
+    facts:[{key:'giờ',quote:'4 giờ chiều'},{key:'ngày',quote:'thứ sáu'}]}));
+  for(const day of ['thứ sáu','thứ bảy']){
+    const b=await intake({context:a.context,message:'Đổi sang 5 giờ chiều '+day+'.'},
+      stub({type:'update',facts:[{key:'giờ',quote:'5 giờ chiều'}]}));
+    assert.deepEqual(b.options,['4 giờ chiều','5 giờ chiều']);
+    const {context}=await intake({context:b.context,pick:'5 giờ chiều'});
+    const {request_digest}=await intake({context,confirm:true});
+    const out=await flexibleDraft({context,request_digest});
+    if(day==='thứ bảy')assert.equal(out.status,'reconcile_changes');
+    else{
+      assert.equal(out.status,'review_required');
+      assert.equal(out.draft.blocks[0].text,prompt.replace('4 giờ','5 giờ'));
+    }
+  }
+});
+
+test('different quote boundaries for the same day do not duplicate it in a corrected draft',async()=>{
+  const stub=value=>({generate:async()=>JSON.stringify(value)});
+  const prompt='Hẹn ở xưởng lúc 3 giờ chiều thứ tư.';
+  const a=await intake({prompt},stub({type:'document',title:'Tin nhắn',quotes:[],
+    facts:[{key:'time',quote:'3 giờ chiều'},{key:'date',quote:'thứ tư'}]}));
+  assert.equal(a.details.date,'thứ tư');
+  const b=await intake({context:a.context,message:'Đổi sang 6 giờ chiều thứ tư.'},
+    stub({type:'update',facts:[{key:'time',quote:'6 giờ chiều thứ tư'}]}));
+  const {context}=await intake({context:b.context,pick:b.options[1]});
+  const {request_digest}=await intake({context,confirm:true});
+  const out=await flexibleDraft({context,request_digest});
+  assert.equal(out.draft.blocks[0].text,'Hẹn ở xưởng lúc 6 giờ chiều thứ tư.');
+});
+
+test('a clock under a Vietnamese time label is not a second schedule when the next turn uses time',async()=>{
+  const stub=value=>({generate:async()=>JSON.stringify(value)});
+  const prompt='Nhắn cả nhóm gặp lúc 4 giờ chiều thứ bảy.';
+  const a=await intake({prompt},stub({type:'document',title:'Tin nhắn',quotes:[],
+    facts:[{key:'thời gian',quote:'4 giờ chiều thứ bảy'}],
+    plan:{outline:['Hẹn gặp'],optional:[],missing:['thời gian','ngày','giờ'],sourceRequired:false}}));
+  assert.equal(a.next,'confirm');
+  const b=await intake({context:a.context,message:'Đổi sang 6 giờ chiều thứ bảy.'},
+    stub({type:'update',facts:[{key:'time',quote:'6 giờ chiều thứ bảy'}]}));
+  assert.deepEqual(b.options,['4 giờ chiều','6 giờ chiều']);
+  const c=await intake({context:b.context,pick:b.options[1]});
+  assert.deepEqual(c.details,{time:'6 giờ chiều',date:'thứ bảy'});
+  const d=await intake({prompt:'Nhờ báo thời gian xử lý là hai ngày.'},stub({
+    type:'document',title:'Tin nhắn',quotes:[],facts:[{key:'thời gian',quote:'hai ngày'}]}));
+  assert.deepEqual(d.details,{'thời gian':'hai ngày'});
+});
+
 test('retain literal durations and prices without converting units or asking twice',async()=>{
   for(const [duration,price,amount] of [['một năm','năm triệu','hai tháng'],['18 tháng','4 triệu','3 tháng']]){
     const prompt='Soạn hợp đồng thuê nhà trong '+duration+', giá là '+price+', đặt cọc bằng '+amount+' tiền nhà.';
