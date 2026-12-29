@@ -292,7 +292,12 @@ export async function intake(body: unknown, provider?: AiProvider) {
   let opening:string[]|undefined;
   if (body && typeof body==='object' && 'context' in body) {
     const reply=openingReply.safeParse(body);
-    if(!reply.success || !provider)return continueConversation(body,provider);
+    if(!reply.success || !provider){
+      const result=await continueConversation(body,provider);
+      if(!('messages' in result))return result;
+      const {messages:_,...visible}=result;
+      return visible;
+    }
     // No document has been selected yet. Only user messages become evidence.
     opening=[...reply.data.context.opening,reply.data.message];
     body={prompt:opening.join('\n')};

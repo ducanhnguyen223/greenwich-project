@@ -11,8 +11,9 @@ test('changing a time may repeat the unchanged day but cannot silently replace a
   for(const day of ['thứ sáu','thứ bảy']){
     const b=await intake({context:a.context,message:'Đổi sang 5 giờ chiều '+day+'.'},
       stub({type:'update',facts:[{key:'giờ',quote:'5 giờ chiều'}]}));
-    assert.deepEqual(b.options,['4 giờ chiều','5 giờ chiều']);
-    const {context}=await intake({context:b.context,pick:'5 giờ chiều'});
+    if(day==='thứ sáu')assert.equal(b.next,'confirm');
+    else assert.deepEqual(b.options,['4 giờ chiều','5 giờ chiều']);
+    const {context}=day==='thứ sáu'?b:await intake({context:b.context,pick:'5 giờ chiều'});
     const {request_digest}=await intake({context,confirm:true});
     const out=await flexibleDraft({context,request_digest});
     if(day==='thứ bảy')assert.equal(out.status,'reconcile_changes');
@@ -31,7 +32,8 @@ test('different quote boundaries for the same day do not duplicate it in a corre
   assert.equal(a.details.date,'thứ tư');
   const b=await intake({context:a.context,message:'Đổi sang 6 giờ chiều thứ tư.'},
     stub({type:'update',facts:[{key:'time',quote:'6 giờ chiều thứ tư'}]}));
-  const {context}=await intake({context:b.context,pick:b.options[1]});
+  assert.equal(b.next,'confirm');
+  const {context}=b;
   const {request_digest}=await intake({context,confirm:true});
   const out=await flexibleDraft({context,request_digest});
   assert.equal(out.draft.blocks[0].text,'Hẹn ở xưởng lúc 6 giờ chiều thứ tư.');
@@ -46,9 +48,8 @@ test('a clock under a Vietnamese time label is not a second schedule when the ne
   assert.equal(a.next,'confirm');
   const b=await intake({context:a.context,message:'Đổi sang 6 giờ chiều thứ bảy.'},
     stub({type:'update',facts:[{key:'time',quote:'6 giờ chiều thứ bảy'}]}));
-  assert.deepEqual(b.options,['4 giờ chiều','6 giờ chiều']);
-  const c=await intake({context:b.context,pick:b.options[1]});
-  assert.deepEqual(c.details,{time:'6 giờ chiều',date:'thứ bảy'});
+  assert.equal(b.next,'confirm');
+  assert.deepEqual(b.details,{time:'6 giờ chiều',date:'thứ bảy'});
   const d=await intake({prompt:'Nhờ báo thời gian xử lý là hai ngày.'},stub({
     type:'document',title:'Tin nhắn',quotes:[],facts:[{key:'thời gian',quote:'hai ngày'}]}));
   assert.deepEqual(d.details,{'thời gian':'hai ngày'});
@@ -60,8 +61,60 @@ test('a labelled appointment clock and time refer to one choice, not simultaneou
     type:'document',title:'Thông báo',quotes:[],facts:[{key:'giờ hẹn',quote:'4 giờ chiều'}]}));
   const b=await intake({context:a.context,message:'Đổi sang 6 giờ chiều thứ sáu.'},
     stub({type:'update',facts:[{key:'time',quote:'6 giờ chiều'}]}));
-  assert.deepEqual(b.options,['4 giờ chiều','6 giờ chiều']);
-  assert.equal((await intake({context:b.context,confirm:true})).status,'invalid_input');
+  assert.equal(b.next,'confirm');
+  assert.equal(b.request_digest,undefined);
+  const unclear=await intake({context:a.context,message:'Hay là 6 giờ chiều?'},
+    stub({type:'update',facts:[{key:'time',quote:'6 giờ chiều'}]}));
+  assert.deepEqual(unclear.options,['4 giờ chiều','6 giờ chiều']);
+  assert.equal((await intake({context:unclear.context,confirm:true})).status,'invalid_input');
+});
+
+test('explicit clock edits keep the transcript but only the final clock reaches drafting',async()=>{
+  const prompt='Nhắn chị An hẹn ở sân Sen lúc 4 giờ chiều thứ tư. Không đem đồ ăn.';
+  const a=await intake({prompt},{generate:async()=>JSON.stringify({type:'document',title:'Tin nhắn',
+    quotes:[],facts:[{key:'giờ hẹn',quote:'4 giờ chiều'},{key:'Người nhận',quote:'chị An'}]})});
+  const old=await intake({context:a.context,confirm:true});
+  assert.equal('messages' in old,false);
+  let state=a;
+  const turns=[prompt];
+  for(const quote of ['5 giờ chiều','6 giờ chiều']){
+    const message='Đổi sang '+quote+' thứ tư.';
+    turns.push(message);
+    state=await intake({context:state.context,message},{generate:async()=>JSON.stringify({
+      type:'update',facts:[{key:'time',quote}]})});
+    assert.equal(state.next,'confirm');
+    assert.deepEqual(state.context.turns,turns);
+    assert.equal(state.details.time,quote);
+    assert.equal(state.details['Người nhận'],'chị An');
+    assert.equal(state.request_digest,undefined);
+  }
+  const {context}=state;
+  assert.equal((await intake({context,pick:'4 giờ chiều'})).status,'invalid_input');
+  assert.equal((await flexibleDraft({context,request_digest:old.request_digest})).status,'needs_confirmation');
+  const {request_digest}=await intake({context,confirm:true});
+  assert.equal((await flexibleDraft({context,request_digest})).draft.blocks[0].text,prompt.replace('4 giờ','6 giờ'));
+});
+
+test('no automatic selection for questions, competing values, repeated clocks or extra clauses',async()=>{
+  const base='Thông báo họp tại phòng D lúc 4 giờ ngày 12/03/2027.';
+  for(const [prompt,message] of [[base,'Đổi sang 6 giờ?'],[base,'Đổi sang 6 giờ hoặc 7 giờ.'],
+    [base+' Đón khách lúc 4 giờ.','Đổi sang 6 giờ.'],[base,'Đổi sang 6 giờ, mời thêm An.']]){
+    const a=await intake({prompt});
+    const b=await intake({context:a.context,message});
+    assert.equal(b.next,'choose',message);
+    assert.equal((await intake({context:b.context,confirm:true})).status,'invalid_input');
+  }
+});
+
+test('an edit cannot remove the daypart by accident or turn a duration into an appointment',async()=>{
+  for(const [key,quote] of [['time','4 giờ chiều'],['Thời lượng','4 giờ']]){
+    const prompt=key==='time'?'Hẹn lúc 4 giờ chiều.':'Buổi thực hành kéo dài 4 giờ.';
+    const a=await intake({prompt},{generate:async()=>JSON.stringify({type:'document',title:'Tin nhắn',
+      quotes:[],facts:[{key,quote}]})});
+    const b=await intake({context:a.context,message:'Đổi sang 6 giờ.'},{generate:async()=>JSON.stringify({
+      type:'update',facts:[{key,quote:'6 giờ'}]})});
+    assert.equal(b.next,'choose');
+  }
 });
 
 test('one clock with a daypart does not conflict with its own annotation',async()=>{

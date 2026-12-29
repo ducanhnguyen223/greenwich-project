@@ -3,8 +3,7 @@ import {z} from 'zod';
 import {handoverTextSchema as text} from '../handover-text.ts';
 import {draftContentDigest,type DraftContent} from '../handover-draft.ts';
 import {checkMembers} from './candidate.ts';
-import {conversation,continueConversation,roomEdit} from './document-conversation.ts';
-import type {UserContext} from './document-plan.ts';
+import {continueConversation} from './document-conversation.ts';
 import {ProviderError,type AiProvider} from './provider.ts';
 
 const input=z.strictObject({context:z.unknown(),request_digest:z.string().regex(/^[0-9a-f]{64}$/)});
@@ -105,42 +104,14 @@ function checked(raw:string,source:string,title:string) {
   }catch{throw new ProviderError('invalid_response');}
 }
 
-// Resolve a standalone edit against exactly one earlier span. Keep accompanying
-// clauses and refuse ambiguous replacements rather than publishing both versions.
-function effectiveMessages(context:UserContext){
-  const lines:string[]=[];
-  for(const [index,turn] of context.turns.entries()){
-    if(typeof turn==='string'){lines.push(turn);continue;}
-    const previous=conversation({...context,turns:context.turns.slice(0,index)});
-    if(!('options' in previous)||!Array.isArray(previous.options)||previous.options.length!==2)return;
-    const [old,proposed]=previous.options;
-    const last=lines.pop()??'';
-    const edit=roomEdit(last,old)??last.replace(/^(?:đổi|chuyển|sửa)(?: sang| thành| lại)?\s+/iu,'');
-    if(!edit?.startsWith(proposed))return;
-    const original=lines.join('\n');
-    const [,after,...others]=original.split(old);
-    if(after===undefined||others.length)return;
-    // An edit may repeat adjacent context (the unchanged day after a new hour).
-    const tail=edit.slice(proposed.length);
-    const repeated=tail.split(/[.,;!\n]/u,1)[0];
-    if(repeated && (!/^\s/u.test(repeated)||!after.startsWith(repeated)||
-       !/^(?:$|[\s.,;!])/u.test(after.slice(repeated.length))))return;
-    const extra=tail.slice(repeated.length).replace(/^[.,;!\s]+/u,'');
-    lines.splice(0,lines.length,original.replace(old,()=>turn.pick));
-    if(extra)lines.push(extra);
-  }
-  return lines;
-}
-
 async function confirmed(value:unknown) {
   const parsed=input.safeParse(value);
   if(!parsed.success)return blocked;
   const result=await continueConversation({context:parsed.data.context,confirm:true});
   if(result.status!=='recognized' || !('request_digest' in result) || result.request_digest!==parsed.data.request_digest ||
      result.plan.mode!=='flexible'||result.plan.draftBlocks.length)return blocked;
-  const {context,title}=result;
+  const {messages,title}=result;
   const facts_digest=parsed.data.request_digest;
-  const messages=effectiveMessages(context);
   if(!messages)return {status:'reconcile_changes' as const};
   return {status:'confirmed' as const,result,messages,title,facts_digest,source:messages.join('\n').normalize('NFC')};
 }
