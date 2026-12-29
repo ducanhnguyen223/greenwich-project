@@ -34,9 +34,10 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
   const missing:string[]=[];
   if(/^(?:(?:viết|soạn|lập)(?: giúp (?:tôi|mình))? )?(?:một )?(?:bản )?thông báo[.!?]*$/iu.test(input))
     missing.push('nội dung cần thông báo');
-  if(leave && !validDates.length)missing.push('thời gian nghỉ');
-  if(scheduled && !details.date)missing.push('ngày họp');
-  if(scheduled && !details.time)missing.push('giờ họp');
+  // Topic words are not requirements. Only infer gaps locally without a model plan.
+  if(leave && !validDates.length && (!proposal || dates.length))missing.push('thời gian nghỉ');
+  if(!proposal && scheduled && !details.date)missing.push('ngày họp');
+  if(!proposal && scheduled && !details.time)missing.push('giờ họp');
   if(selected && 'gaps' in selected)missing.push(...selected.gaps(details));
   if(proposal && !selected && !unresolved && !missing.length){
     const norm=(s:string)=>s.normalize('NFC').trim().toLowerCase();
@@ -57,7 +58,12 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
   const preview=selected && source && 'fields' in selected && confirmed && !unresolved && !missing.length?
     Object.entries(selected.fields).flatMap(([key,f])=>details[key]?[f.label+': '+details[key]]:[]):[];
   const template=selected && source && {id:selected.id,version:selected.version,source,prompt:selected.prompt,preview};
+  // Do not ask a stale question after filtering known or optional fields.
+  const question=proposal?.question && !selected && !unresolved && missing.length>0 && missing.length<=2 &&
+    suggestions?.at(-1)?.index===context.turns.length-1 &&
+    JSON.stringify(missing)===JSON.stringify(proposal.missing) ? proposal.question : undefined;
   return {mode:controlled?'controlled':'flexible',origin:selected?'template':proposal?'model':'offline',
+    ...(question?{question}:{}),
     ...(day?{leaveDay:day}:{}),
     sourceRequired:controlled,...(template?{template}:{}),
     outline,optional,missing,draftBlocks,exportBlocks:[...draftBlocks,'chưa duyệt phiên bản văn bản']};
