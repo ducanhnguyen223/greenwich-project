@@ -14,6 +14,14 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
   const suggestions=context.annotations?.filter(a=>a.index<context.turns.length && a.plan);
   const proposal=suggestions?.at(-1)?.plan;
   const leave=/nghỉ phép|xin nghỉ|muốn nghỉ ngày/iu.test(subject);
+  const dates=leave?[...input.matchAll(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/gu)]:[];
+  const validDates=dates.filter(m=>handoverDateSchema.safeParse(conversationDate(m[0])).success);
+  // Only an explicit single day resolves both endpoints, never a filing date or open range.
+  const day=dates.length===1 && validDates.length===1 &&
+    !/(?:không|chưa|hủy|đổi|hoặc)\s/iu.test(input) &&
+    /(?:xin|muốn) nghỉ(?: phép)?(?: vào)? ngày $/iu.test(input.slice(0,dates[0].index)) &&
+    /^(?:[.,;!\n]| vì | do | gửi |$)/iu.test(input.slice(dates[0].index+dates[0][0].length))
+    ? dates[0][0] : undefined;
   const scheduled=/họp/iu.test(subject) && /mời|thông báo/iu.test(subject) &&
     !/biên bản/iu.test(context.title) && !/(?:không|hủy|hoãn) (?:cuộc )?họp/iu.test(subject);
   const controlled=!!selected || !!suggestions?.some(a=>a.plan?.sourceRequired) ||
@@ -26,8 +34,7 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
   const missing:string[]=[];
   if(/^(?:(?:viết|soạn|lập)(?: giúp (?:tôi|mình))? )?(?:một )?(?:bản )?thông báo[.!?]*$/iu.test(input))
     missing.push('nội dung cần thông báo');
-  if(leave && ![...input.matchAll(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/gu)]
-    .some(m=>handoverDateSchema.safeParse(conversationDate(m[0])).success))missing.push('thời gian nghỉ');
+  if(leave && !validDates.length)missing.push('thời gian nghỉ');
   if(scheduled && !details.date)missing.push('ngày họp');
   if(scheduled && !details.time)missing.push('giờ họp');
   if(selected && 'gaps' in selected)missing.push(...selected.gaps(details));
@@ -35,6 +42,8 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
     const norm=(s:string)=>s.normalize('NFC').trim().toLowerCase();
     const known=new Set([...Object.keys(details),...optional].map(norm));
     for(const field of proposal.missing){
+      if(day && norm(field).split(' và ').every(part=>
+        /^(?:ngày (?:bắt đầu|kết thúc)(?: nghỉ(?: phép)?)?|(?:ngày|thời gian) nghỉ(?: phép)?)$/u.test(part)))continue;
       if(!known.has(norm(field)))missing.push(field);
       known.add(norm(field));
     }
@@ -49,6 +58,7 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
     Object.entries(selected.fields).flatMap(([key,f])=>details[key]?[f.label+': '+details[key]]:[]):[];
   const template=selected && source && {id:selected.id,version:selected.version,source,prompt:selected.prompt,preview};
   return {mode:controlled?'controlled':'flexible',origin:selected?'template':proposal?'model':'offline',
+    ...(day?{leaveDay:day}:{}),
     sourceRequired:controlled,...(template?{template}:{}),
     outline,optional,missing,draftBlocks,exportBlocks:[...draftBlocks,'chưa duyệt phiên bản văn bản']};
 }
