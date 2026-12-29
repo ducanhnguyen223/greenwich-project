@@ -28,6 +28,37 @@ test('keep the stated self-introduction even if the reviewer accepts a different
   pronoun='Tôi';
   assert.equal((await write()).status,'review_required');
 });
+test('an opening greeting cannot hide a change of speaker',async t=>{
+  const context={title:'Tin nhắn',turns:['Tôi là Mai Hà. Tự giới thiệu rồi nhắn cô An tôi sẽ tới lấy tranh.']};
+  let speaker='Em',greeting='Chào cô An';
+  const post=await client(t,simulatedReview(()=>JSON.stringify({
+    paragraphs:[greeting+', '+speaker+' là Mai Hà. Tôi sẽ tới lấy tranh.']
+  }),()=>true));
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  assert.equal((await write()).status,'semantic_mismatch');
+  greeting='Cô An ơi';
+  assert.equal((await write()).status,'semantic_mismatch');
+  speaker='tôi';
+  assert.equal((await write()).status,'review_required');
+});
+test('addressing a message does not assign the action to its reader even if the model approves',async t=>{
+  const context={title:'Lời nhắn',turns:['Nhắn đội Đồi hẹn nhận tập ảnh ở sân Mộc.']};
+  let line='Đội Đồi nhận tập ảnh tại sân Mộc.';
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[line]}),()=>true));
+  const write=async()=>{
+    const {request_digest}=await post({context,confirm:true});
+    return post({context,request_digest},path);
+  };
+  assert.equal((await write()).status,'semantic_mismatch');
+  line='Hẹn đội Đồi nhận tập ảnh tại sân Mộc.';
+  assert.equal((await write()).status,'semantic_mismatch');
+  line='Đội Đồi ơi, hẹn nhận tập ảnh tại sân Mộc nhé.';
+  assert.equal((await write()).status,'review_required');
+  context.turns.push('Đội Đồi nhận tập ảnh từ tôi.');
+  line='Đội Đồi nhận tập ảnh từ tôi tại sân Mộc.';
+  assert.equal((await write()).status,'review_required');
+});
 test('a beneficiary cannot speak for the writer just because its name occurs in the source',async t=>{
   const context={title:'Thư cảm ơn',turns:['Viết thư cảm ơn gửi tổ Lụa Tím vì đã chuẩn bị bàn ghế cho lớp Măng.']};
   let body='Lớp Măng xin cảm ơn tổ Lụa Tím đã chuẩn bị bàn ghế cho lớp Măng.';
