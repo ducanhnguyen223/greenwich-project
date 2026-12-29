@@ -170,7 +170,12 @@ function conversation(context:Context,confirm=false) {
           template.fields[k as keyof typeof template.fields].label.toLowerCase()===name))
         ?? [...values.keys()].find(k=>k.normalize('NFC').toLowerCase()===name) ?? raw;
       if(!turn.includes(quote))continue;
-      const timeLabel=['time','giờ','giờ hẹn','thời gian','giờ họp'].includes(name);
+      const day=relativeDay.exec(quote);
+      const time=day?quote.slice(0,day.index):quote;
+      const clock=time.normalize('NFC').replace(/^(?:lúc|vào)\s+/iu,'');
+      // A lone clock with a daypart is unambiguous even under a free-form label.
+      const timeLabel=['time','giờ','giờ hẹn','thời gian','giờ họp'].includes(name) ||
+        (!template && daypart.test(clock) && validTime.test(clock) && turn.match(meeting.time)?.length===1);
       if(parsed.has(key)&&!timeLabel)continue;
       if(!Object.hasOwn(patterns,key) && turn.split(quote).length===2 && spans.some(span=>span.includes(quote)))continue;
       if(explicitlyRejected(normalized,quote))continue;
@@ -180,18 +185,17 @@ function conversation(context:Context,confirm=false) {
         else if(name!=='date')remember(key,quote);
       }else if(timeLabel){
         // Keep the same spans whether the model quotes the day separately or with the clock.
-        const day=relativeDay.exec(quote);
-        const time=day?quote.slice(0,day.index):quote;
         if(parsed.has('time')){
           if(day && !parsed.has('date') && values.get('time')?.includes(time))remember('date',day[1]);
           continue;
         }
-        const clock=time.normalize('NFC').replace(/^(?:lúc|vào)\s+/iu,'');
         if(!validTime.test(clock)||(name==='thời gian'&&!day&&clock===time&&!daypart.test(time))){
           if(name!=='time')remember(key,quote);
           continue;
         }
-        remember('time',time);
+        const clocks=turn.match(meeting.time);
+        const full=clocks?.length===1 && clocks[0].replace(daypart,'')===clock ? clocks[0] : clock;
+        remember('time',full);
         if(day)remember('date',day[1]);
       }else remember(key,quote);
     }

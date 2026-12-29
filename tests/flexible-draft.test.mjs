@@ -53,6 +53,10 @@ test('addressing a message does not assign the action to its reader even if the 
   assert.equal((await write()).status,'semantic_mismatch');
   line='Hẹn đội Đồi nhận tập ảnh tại sân Mộc.';
   assert.equal((await write()).status,'semantic_mismatch');
+  line='Đội Đồi hẹn nhận tập ảnh ở sân Mộc.';
+  assert.equal((await write()).status,'semantic_mismatch');
+  line='Đội Đồi ơi, hẹn đội nhận tập ảnh ở sân Mộc.';
+  assert.equal((await write()).status,'semantic_mismatch');
   line='Đội Đồi ơi, hẹn nhận tập ảnh tại sân Mộc nhé.';
   assert.equal((await write()).status,'review_required');
   context.turns.push('Đội Đồi nhận tập ảnh từ tôi.');

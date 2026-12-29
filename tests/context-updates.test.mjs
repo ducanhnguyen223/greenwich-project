@@ -106,6 +106,32 @@ test('no automatic selection for questions, competing values, repeated clocks or
   }
 });
 
+test('the time span comes from the utterance even when the quote includes a prefix or omits the daypart',async()=>{
+  const prompt='Nhắn cả lớp gặp lúc 3 giờ chiều thứ sáu.';
+  const stub=(type,quote)=>({generate:async()=>JSON.stringify({
+    type,...(type==='document'?{title:'Tin nhắn',quotes:[]}:{}),facts:[{key:'time',quote}]})});
+  for(const quote of ['lúc 3 giờ chiều','3 giờ']){
+    const first=await intake({prompt},stub('document',quote));
+    assert.equal(first.details.time,'3 giờ chiều');
+    const next=await intake({context:first.context,message:'Đổi sang 4 giờ chiều thứ sáu.'},stub('update','4 giờ'));
+    assert.equal(next.next,'confirm');
+    const {context}=next;
+    const {request_digest}=await intake({context,confirm:true});
+    assert.equal((await flexibleDraft({context,request_digest})).draft.blocks[0].text,prompt.replace('3 giờ','4 giờ'));
+  }
+});
+
+test('a clock with a daypart retains its meaning across arbitrary model labels',async()=>{
+  const stub=(type,key,quote)=>({generate:async()=>JSON.stringify({
+    type,...(type==='document'?{title:'Thông báo',quotes:[]}:{}),facts:[{key,quote}]})});
+  const a=await intake({prompt:'Buổi tập lúc 3 giờ chiều thứ bảy.'},
+    stub('document','thời gian tập','3 giờ chiều thứ bảy'));
+  const b=await intake({context:a.context,message:'Đổi sang 6 giờ chiều thứ bảy.'},
+    stub('update','mốc mới','6 giờ chiều'));
+  assert.equal(b.next,'confirm');
+  assert.deepEqual(b.details,{time:'6 giờ chiều',date:'thứ bảy'});
+});
+
 test('an edit cannot remove the daypart by accident or turn a duration into an appointment',async()=>{
   for(const [key,quote] of [['time','4 giờ chiều'],['Thời lượng','4 giờ']]){
     const prompt=key==='time'?'Hẹn lúc 4 giờ chiều.':'Buổi thực hành kéo dài 4 giờ.';
