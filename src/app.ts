@@ -149,6 +149,8 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
       return fail(res,status,error.code,error.message);
     }
     if (error instanceof ProviderError) {
+      if(error.code==='preview_limit')
+        return fail(res,503,'preview_limit','Phiên thử đã hết lượt AI. Hãy sao chép nội dung trước khi mở phiên mới.');
       if (error.code === 'timeout')
         return fail(res, 504, 'provider_timeout', 'AI phản hồi quá chậm. Bạn có thể thử lại sau.');
       if (error.code === 'invalid_response')
