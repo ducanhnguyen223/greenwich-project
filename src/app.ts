@@ -12,6 +12,7 @@ import { intake } from './ai/intake.ts';
 import {lookupSources,type SourceLookup} from './ai/source-lookup.ts';
 import { flexibleDraft } from './ai/flexible-draft.ts';
 import { documentRevisions } from './document-revisions.ts';
+import type { documentArchive } from './document-archive.ts';
 import { ProviderError, type AiProvider } from './ai/provider.ts';
 
 const fail = (res: Response, status: number, code: string, message: string) =>
@@ -19,11 +20,12 @@ const fail = (res: Response, status: number, code: string, message: string) =>
 
 export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandoverReviewStore(),
   sourceLookup=undefined as SourceLookup|undefined,
+  archive=undefined as ReturnType<typeof documentArchive>|undefined,
   intakeProvider = undefined as AiProvider | undefined} = {}) {
   if (process.env.NODE_ENV === 'production') throw new Error('API này chỉ dành cho demo local.');
   // Local Host/Origin boundary and body limit adapted from prototype server.ts at c4d79c1.
   const app = express();
-  const documents=documentRevisions(intakeProvider);
+  const documents=documentRevisions(intakeProvider,archive);
   app.disable('x-powered-by');
   app.use((req, res, next) => {
     res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -56,11 +58,10 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
   });
   app.post('/api/documents/drafts',jsonBody,async(req:Request,res:Response)=>{
     const result=await flexibleDraft(req.body,intakeProvider);
-    if(result.status==='review_required' && req.get('X-Document-Access')==='start'){
-      const {code,...session}=documents.start(result.draft);
-      return res.status(code).json(session);
-    }
-    res.status(result.status==='review_required'?200:422).json(result);
+    if(result.status!=='review_required')return res.status(422).json(result);
+    if(req.get('X-Document-Access')!=='start')return res.json({status:result.status,draft:result.draft});
+    const {code,...session}=documents.start(result);
+    res.status(code).json(session);
   });
   app.post('/api/documents/revisions',jsonBody,async(req:Request,res:Response)=>{
     const {code,...result}=await documents.run(req.body,req.get('X-Document-Access'));

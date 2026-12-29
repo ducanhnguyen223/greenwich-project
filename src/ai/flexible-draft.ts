@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {handoverTextSchema as text} from '../handover-text.ts';
 import {draftContentDigest,type DraftContent} from '../handover-draft.ts';
@@ -121,10 +122,16 @@ async function confirmed(value:unknown) {
   return {status:'confirmed' as const,result,messages,title,facts_digest,source:messages.join('\n').normalize('NFC')};
 }
 
-export async function flexibleDraft(value:unknown,provider?:AiProvider) {
+type Anchor={count:number;hash:string};
+export async function flexibleDraft(value:unknown,provider?:AiProvider,previous?:Anchor) {
   const facts=await confirmed(value);
   if(facts.status!=='confirmed')return facts;
   const {result,messages,title,facts_digest,source}=facts;
+  // Bind an extension to this transcript without retaining the raw conversation.
+  const turns=result.context.turns;
+  const prefix=(n:number)=>createHash('sha256').update(JSON.stringify([title,turns.slice(0,n)])).digest('hex');
+  if(previous && (turns.length<=previous.count || prefix(previous.count)!==previous.hash))return blocked;
+  const anchor={count:turns.length,hash:prefix(turns.length)};
   let paragraphs:string[];
   if(provider){
     const raw=await provider.generate({system,input:JSON.stringify({title,messages,outline:result.plan.outline}),json:true});
@@ -146,10 +153,11 @@ export async function flexibleDraft(value:unknown,provider?:AiProvider) {
     notice:'Bản nháp cần kiểm tra nội dung. Chưa duyệt, không dùng để ký.',
     blocks:paragraphs.map(text=>({kind:'paragraph',text}))
   };
-  return {status:'review_required' as const,draft:{...content,draft_digest:draftContentDigest(content)}};
+  return {status:'review_required' as const,anchor,details:result.details,draft:{...content,draft_digest:draftContentDigest(content)}};
 }
 
-export type FlexibleDraft=Extract<Awaited<ReturnType<typeof flexibleDraft>>,{status:'review_required'}>['draft'];
+export type ConfirmedDraft=Extract<Awaited<ReturnType<typeof flexibleDraft>>,{status:'review_required'}>;
+export type FlexibleDraft=ConfirmedDraft['draft'];
 
 export async function editParagraph(draft:FlexibleDraft,edit:{index:number;context:unknown}&
   ({text:string}|{instruction:string}),provider?:AiProvider){

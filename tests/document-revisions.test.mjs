@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import test from 'node:test';
 import {createApp} from '../src/app.ts';
+import {documentArchive} from '../src/document-archive.ts';
 
 const context={title:'Thông báo',turns:['Thông báo: Thư viện Mây mở lúc 8 giờ.','Đóng cửa lúc 17 giờ.']};
-async function session(t,provider){
-  const server=createApp({intakeProvider:provider}).listen(0,'127.0.0.1');
+async function session(t,provider,archive){
+  const server=createApp({intakeProvider:provider,archive}).listen(0,'127.0.0.1');
   t.after(()=>server.close());
   await once(server,'listening');
   async function post(path,data,key){
@@ -27,6 +28,41 @@ async function session(t,provider){
     post('documents/revisions',{ref:base.ref,action,...fields},key);
   return {first,act,post,write};
 }
+
+test('only explicit saves persist history, scoped by owner and workspace, never a review credential',async t=>{
+  const rows=[];
+  const collection={
+    async findOne(query){return rows.findLast(row=>Object.entries(query).every(([k,v])=>row[k]===v))??null;},
+    async insertOne(row){rows.push(row);return {acknowledged:true};}
+  };
+  const db={collection:()=>collection};
+  const owner={workspaceId:'sample',ownerId:'one'};
+  const archive=documentArchive(db,owner);
+  const {first,act}=await session(t,undefined,archive);
+  const reviewed=await act(first,'review');
+  const id=first.ref.caseId;
+  assert.equal(rows.length,0);
+  assert.equal((await act(reviewed,'save')).saved,true);
+  const second=await act(reviewed,'edit',{context,index:1,text:'Đóng cửa lúc 17 giờ'});
+  assert.equal((await archive.open(id)).entries.length,1);
+  for(const change of [{workspaceId:'other'},{ownerId:'other'}]){
+    const other=documentArchive(db,{...owner,...change});
+    assert.equal(await other.open(id),null);
+    await assert.rejects(other.save(id,1,rows[0].entries),/stale_snapshot/);
+  }
+  assert.equal((await act(second,'save')).saved,true);
+  const opened=await documentArchive(db,owner).open(id);
+  assert.equal(opened.status,'confirm_facts');
+  assert.equal(opened.entries.length,2);
+  assert.ok(opened.entries[0].reviewedAt);
+  for(const value of [first.access,reviewed.review_id,'turns','instruction',context.turns[0]])
+    assert.ok(!JSON.stringify(rows).includes(value));
+  collection.insertOne=async()=>({acknowledged:false});
+  const restored=await act(second,'restore',{version:1});
+  assert.equal((await act(restored,'save')).status,'save_unconfirmed');
+  rows.at(-1).entries[0].draft.title='changed';
+  await assert.rejects(archive.open(id),/invalid_snapshot/);
+});
 
 test('review belongs to one exact version; restore cannot resurrect it, even for identical content',async t=>{
   const {first,act,write,post}=await session(t);
@@ -60,6 +96,10 @@ test('review belongs to one exact version; restore cannot resurrect it, even for
   assert.equal(changed.status,'needs_confirmation');
   assert.equal((await act(reviewed,'check',{review_id:reviewed.review_id})).code,409);
   assert.equal((await act(changed,'review')).code,409);
+  const foreign={title:'Thông báo',turns:['Thông báo: Đội Vân nghỉ ngày mai.','Tổ chức họp lại.','Hẹn ở sân.']};
+  const otherFacts=await post('intake',{context:foreign,confirm:true});
+  assert.ok(otherFacts.request_digest);
+  assert.equal((await act(changed,'regenerate',{context:foreign,request_digest:otherFacts.request_digest})).code,422);
   const next={...context,turns:[...context.turns,'Nghỉ ngày chủ nhật.']};
   const {request_digest}=await post('intake',{context:next,confirm:true});
   const updated=await act(changed,'regenerate',{context:next,request_digest});
