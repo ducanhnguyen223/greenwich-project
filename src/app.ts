@@ -5,7 +5,7 @@ import { validateAgreementInput } from './agreement-input.ts';
 import { previewAgreement } from './agreement-draft.ts';
 import { buildHandoverDraft } from './handover-draft.ts';
 import { reviseHandover } from './handover-snapshot.ts';
-import { buildHandoverDocx } from './handover-docx.ts';
+import { buildHandoverDocx, renderDocx } from './handover-docx.ts';
 import { convertDocxToPdf, PdfConversionError } from './pdf-converter.ts';
 import { createHandoverReviewStore } from './handover-review.ts';
 import { intake } from './ai/intake.ts';
@@ -67,6 +67,25 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
     const {code,...result}=await documents.run(req.body,req.get('X-Document-Access'));
     res.status(code).json(result);
   });
+  app.post(['/api/documents/docx','/api/documents/pdf'],jsonBody,async(req:Request,res:Response)=>{
+    const snapshot=documents.reviewed(req.body,req.get('X-Document-Access'));
+    const stale=()=>fail(res,409,'stale_version','Bản đã thay đổi. Hãy rà soát lại trước khi tải.');
+    if(!('draft' in snapshot))return fail(res,snapshot.code,snapshot.status,'Không có phiên bản hợp lệ để tải.');
+    const controller=new AbortController();
+    const cancel=()=>controller.abort();
+    res.once('close',cancel);
+    try{
+      const file=await renderDocx(snapshot.draft);
+      if(controller.signal.aborted)return;
+      if(!snapshot.valid())return stale();
+      const format=/\/pdf\/?$/i.test(req.path)?'pdf':'docx';
+      const bytes=format==='pdf'?await convertPdf(file.buffer,controller.signal):file.buffer;
+      if(controller.signal.aborted)return;
+      if(!snapshot.valid())return stale();
+      res.set({'X-Draft-Digest':file.draft_digest,'X-Document-Version':String(snapshot.version)});
+      return res.attachment('VanBanAI-v'+snapshot.version+'.'+format).send(bytes);
+    }finally{res.removeListener('close',cancel);}
+  });
   app.post('/api/handovers/validate', jsonBody, (req: Request, res: Response) => {
     const result = validateHandoverInput(req.body);
     res.status(result.success ? 200 : 422).json(result);
@@ -119,14 +138,16 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
       return res.attachment('VanBanAI-Handover-Demo.pdf').send(pdf);
     } catch(error) {
       if (controller.signal.aborted) return;
-      if (!(error instanceof PdfConversionError)) throw error;
-      const status=error.code==='pdf_timeout'?504:['pdf_unavailable','pdf_busy'].includes(error.code)?503:500;
-      return fail(res,status,error.code,error.message);
+      throw error;
     } finally {res.removeListener('close',cancel);}
   });
   app.use(express.static(fileURLToPath(new URL('../web/', import.meta.url)), { dotfiles: 'deny' }));
   app.use((_req, res) => fail(res, 404, 'not_found', 'Không có endpoint này.'));
   const errors: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
+    if(error instanceof PdfConversionError){
+      const status=error.code==='pdf_timeout'?504:['pdf_unavailable','pdf_busy'].includes(error.code)?503:500;
+      return fail(res,status,error.code,error.message);
+    }
     if (error instanceof ProviderError) {
       if (error.code === 'timeout')
         return fail(res, 504, 'provider_timeout', 'AI phản hồi quá chậm. Bạn có thể thử lại sau.');

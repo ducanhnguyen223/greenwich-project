@@ -90,8 +90,9 @@ function rule(inset:number,after=100) {
     children:[new TextRun({text:'',size:2})]});
 }
 
-async function renderDocx(draft: DraftContent & {draft_digest:string}) {
+export async function renderDocx(draft: DraftContent & {draft_digest:string}) {
   const f = draft.formal;
+  const flexible=draft.document_type==='flexible';
   const agreement = draft.document_type === 'software_services_agreement';
   // A4 typography/table layout adapted from prototype src/render.ts at c4d79c1; demo only.
   const equipmentWidths = f ? [660,2260,1440,1440,820,730,2005] : [1450,2150,1550,850,950,2688];
@@ -124,16 +125,18 @@ async function renderDocx(draft: DraftContent & {draft_digest:string}) {
       })),
     });
   });
-  const doc = new Document({creator:'VanBanAI',title:draft.title,description:draft.notice,
+  const doc = new Document({creator:'VanBanAI',title:draft.title,description:flexible?undefined:draft.notice,
     styles:{default:{document:{run:{font:'Times New Roman',size:24,color:'000000'},paragraph:{spacing:{line:276,after:100}}}},
       paragraphStyles:[
         {id:'Title',name:'Title',basedOn:'Normal',run:{font:'Times New Roman',size:30,bold:true,color:'000000'}},
         {id:'Heading1',name:'Heading 1',basedOn:'Normal',run:{font:'Times New Roman',size:26,bold:true,color:'000000'},paragraph:{keepNext:true}},
       ]},
     sections:[{properties:{titlePage:!!f,page:{size:{width:11906,height:16838},margin:{top:1134,bottom:1134,left:f?1701:1134,right:f?850:1134}}},
-      headers:{default:new Header({children:[f ? new Paragraph({alignment:AlignmentType.CENTER,
+      headers:flexible?undefined:{default:new Header({children:[f ? new Paragraph({alignment:AlignmentType.CENTER,
         children:[new TextRun({children:[PageNumber.CURRENT],size:26})]}) : paragraph(agreement?'DỰ THẢO HỢP ĐỒNG':'BẢN NHÁP DEMO CHƯA DUYỆT',18)]})},
-      footers:f ? {first:new Footer({children:[centered(draft.notice,19,false,0,0,true)]}),
+      footers:flexible?{default:new Footer({children:[new Paragraph({alignment:AlignmentType.CENTER,
+        children:[new TextRun({children:[PageNumber.CURRENT],size:20})]})]})}:
+        f ? {first:new Footer({children:[centered(draft.notice,19,false,0,0,true)]}),
         default:new Footer({children:[centered(draft.notice,19,false,0,0,true)]})} : {default:new Footer({children:[new Paragraph({alignment:AlignmentType.CENTER,children:[
         new TextRun({text:`VanBanAI · ${draft.template_version} · ${draft.facts_digest.slice(0,12)} · Trang `,size:18,color:'000000'}),
         new TextRun({children:[PageNumber.CURRENT],size:18}),
@@ -144,7 +147,10 @@ async function renderDocx(draft: DraftContent & {draft_digest:string}) {
       ]), centered(draft.title,28,true,250), centered(f.subject,28,true,40),rule(4230,240),
         ...rows, pair(4677,f.signatures.map(([role,hint,name])=>[
           centered(role,26,true,140),centered(hint,24,false,30,0,true),centered(name,26,true,1100)
-        ]))] :
+        ]))] : flexible ? [
+          new Paragraph({text:draft.title,heading:HeadingLevel.TITLE,alignment:AlignmentType.CENTER,
+            keepNext:true,spacing:{after:300}}),...rows
+        ] :
         [new Paragraph({text:draft.title,heading:HeadingLevel.TITLE,alignment:AlignmentType.CENTER,spacing:{after:200}}),
         agreement ? centered(draft.notice,20,false,0,120,true) : paragraph(draft.notice,20),...rows,
         ...(draft.signers ? [new Paragraph({keepNext:true,spacing:{line:180,after:0}}),

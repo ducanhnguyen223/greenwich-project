@@ -3,17 +3,21 @@ import {once} from 'node:events';
 import test from 'node:test';
 import {createApp} from '../src/app.ts';
 import {documentArchive} from '../src/document-archive.ts';
+import {PdfConversionError} from '../src/pdf-converter.ts';
 
 const context={title:'Thông báo',turns:['Thông báo: Thư viện Mây mở lúc 8 giờ.','Đóng cửa lúc 17 giờ.']};
-async function session(t,provider,archive){
-  const server=createApp({intakeProvider:provider,archive}).listen(0,'127.0.0.1');
+async function session(t,provider,archive,convertPdf){
+  const server=createApp({intakeProvider:provider,archive,convertPdf}).listen(0,'127.0.0.1');
   t.after(()=>server.close());
   await once(server,'listening');
-  async function post(path,data,key){
-    const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{
+  function send(path,data,key){
+    return fetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{
       method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-Document-Access':key}:{})},
       body:JSON.stringify(data)
     });
+  }
+  async function post(path,data,key){
+    const response=await send(path,data,key);
     return {code:response.status,...await response.json()};
   }
   async function write(){
@@ -26,8 +30,71 @@ async function session(t,provider,archive){
   const first=await write();
   const act=(base,action,fields={},key=first.access)=>
     post('documents/revisions',{ref:base.ref,action,...fields},key);
-  return {first,act,post,write};
+  const download=(format,{ref,review_id},key=first.access,extra={})=>
+    send('documents/'+format,{ref,review_id,...extra},key);
+  return {first,act,post,write,download};
 }
+
+const simulated={generate:async({input})=>JSON.stringify(JSON.parse(input).paragraphs?
+  {equivalent:true,issues:[],evidence:[[0],[1]]}:
+  {paragraphs:['Thông báo: Thư viện Mây mở lúc 8 giờ.','Đóng cửa lúc 17 giờ.']})};
+
+test('download only a reviewed AI snapshot; a restored copy needs its own review',async t=>{
+  const {first,act,download,write}=await session(t,simulated,undefined,async docx=>{
+    assert.equal(docx.subarray(0,2).toString(),'PK');
+    return Buffer.from('%PDF-test');
+  });
+  assert.equal((await download('docx',first)).status,400);
+  assert.equal(first.draft.blocks[0].text,'Thư viện Mây mở lúc 8 giờ.');
+  const approved=await act(first,'review');
+  assert.equal(first.canExport,false);
+  assert.equal(approved.canExport,true);
+  assert.equal((await download('docx',approved,(await write()).access)).status,403);
+  assert.equal((await download('pdf',approved,'')).status,403);
+  assert.equal((await download('pdf',{...approved,ref:{...approved.ref,digest:'0'.repeat(64)}})).status,409);
+  assert.equal((await download('docx',approved,first.access,{blocks:[]})).status,400);
+  for(const format of ['docx','pdf']){
+    const file=await download(format,approved);
+    assert.equal(file.status,200);
+    assert.equal(file.headers.get('x-draft-digest'),first.ref.digest);
+    assert.equal(file.headers.get('x-document-version'),'1');
+    assert.match(file.headers.get('content-disposition'),/attachment/);
+    assert.ok(Buffer.from(await file.arrayBuffer()).toString().startsWith(format==='pdf'?'%PDF':'PK'));
+  }
+  const edit=await act(approved,'edit',{context,index:1,text:'Đóng cửa lúc 17 giờ'});
+  const restored=await act(edit,'restore',{version:1});
+  assert.equal(restored.canExport,false);
+  assert.equal(restored.ref.digest,first.ref.digest);
+  for(const format of ['docx','pdf']){
+    assert.equal((await download(format,approved)).status,409);
+    assert.equal((await download(format,{...restored,review_id:approved.review_id})).status,409);
+  }
+  const local=await session(t);
+  assert.equal((await local.download('docx',await local.act(local.first,'review'))).status,409);
+});
+
+test('PDF failure leaves Word available; changing facts cancels a pending export',async t=>{
+  const started=Promise.withResolvers(),resume=Promise.withResolvers();
+  let calls=0;
+  const {first,act,download}=await session(t,simulated,undefined,async()=>{
+    if(!calls++)throw new PdfConversionError('pdf_busy');
+    started.resolve();
+    return resume.promise;
+  });
+  const approved=await act(first,'review');
+  const busy=await download('pdf',approved);
+  assert.equal(busy.status,503);
+  assert.equal((await busy.json()).errors[0].code,'pdf_busy');
+  assert.equal((await download('docx',approved)).status,200);
+  const late=download('pdf',approved);
+  await started.promise;
+  await act(approved,'change');
+  resume.resolve(Buffer.from('%PDF-stale'));
+  const stale=await late;
+  assert.equal(stale.status,409);
+  assert.equal(stale.headers.get('content-disposition'),null);
+  assert.equal((await download('docx',approved)).status,409);
+});
 
 test('only explicit saves persist history, scoped by owner and workspace, never a review credential',async t=>{
   const rows=[];
