@@ -136,6 +136,10 @@ export async function flexibleDraft(value:unknown,provider?:AiProvider,previous?
   if(provider){
     const raw=await provider.generate({system,input:JSON.stringify({title,messages,outline:result.plan.outline}),json:true});
     paragraphs=checked(raw,source,title);
+    // Remove only an echoed title label, before semantic review and hashing.
+    const label=/^([^:\n]+):\s+(.+)$/su.exec(paragraphs[0]);
+    if(label && label[1].trim().normalize('NFC').toLowerCase()===title.normalize('NFC').toLowerCase())
+      paragraphs=checked(JSON.stringify({paragraphs:[label[2],...paragraphs.slice(1)]}),source,title);
     if(/^thư /iu.test(title)&&promotedRecipient(source,paragraphs))return {status:'semantic_mismatch' as const};
     if(!await verifyMeaning(provider,messages,paragraphs))return {status:'semantic_mismatch' as const};
   }else{

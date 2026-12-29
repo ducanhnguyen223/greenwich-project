@@ -515,8 +515,17 @@ Use `change` to invalidate the review before reconfirming facts and calling
 Storage is off by default. Only bind `documentArchive(db, identity)` to a
 trusted single-owner instance. Explicit `save` snapshots the case history;
 server-side `open` returns it for confirmation, not a reusable review.
-No account login, shared archive or flexible file export is enabled.
+No account login or shared archive is enabled.
 See `tests/document-revisions.test.mjs` for the request shapes.
+
+Sau khi rà soát bản AI, có thể tải Word và PDF từ đúng phiên bản trên máy
+chủ. Sửa dữ kiện hoặc khôi phục nội dung cũ đều phải rà soát lại.
+
+When `canExport` is true, send only `{ref, review_id}` with the session access
+header to `POST /api/documents/docx` or `POST /api/documents/pdf`. Check
+`X-Draft-Digest` and `X-Document-Version` before saving. The server rechecks
+the review after rendering. A stale review returns 409; if PDF conversion
+fails, Word is still available. This local demo does not certify the content.
 
 ## Tài liệu tham khảo / References
 

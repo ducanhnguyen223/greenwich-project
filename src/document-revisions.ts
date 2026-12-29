@@ -8,6 +8,7 @@ import type {documentArchive} from './document-archive.ts';
 
 const positive=z.number().int().positive();
 const ref=z.strictObject({caseId:z.uuid(),version:positive,stamp:z.uuid(),digest:z.string().length(64)});
+const download=z.strictObject({ref,review_id:z.uuid()});
 const paragraph={ref,index:z.number().int().nonnegative(),context:z.unknown()};
 const command=z.discriminatedUnion('action',[
   z.strictObject({...paragraph,action:z.literal('edit'),text}),
@@ -38,7 +39,7 @@ export function documentRevisions(provider?:AiProvider,archive?:ReturnType<typeo
     const history=s.entries.map((e,i)=>({version:i+1,kind:e.kind,reviewed:!!e.reviewedAt,
       restorable:i+1<ref.version && e.draft.facts_digest===draft.facts_digest}));
     return {code:200,status:s.review?'self_acknowledged':'review_required',draft,ref,history,review_id:s.review,
-      canSave:!!archive,saved:!!s.saved};
+      canExport:!!s.review && draft.generation_kind==='ai',canSave:!!archive,saved:!!s.saved};
   }
   function start({draft,details,anchor}:ConfirmedDraft){
     prune();
@@ -49,16 +50,34 @@ export function documentRevisions(provider?:AiProvider,archive?:ReturnType<typeo
     sessions.set(caseId,s);
     return {...view(caseId,s),access};
   }
+  function lookup(base:z.infer<typeof ref>,key?:string){
+    prune();
+    const s=sessions.get(base.caseId);
+    if(!s || s.access!==key)return {code:403,status:'session_unavailable'};
+    const current=s.entries.at(-1)!;
+    if(base.stamp!==s.stamp || base.version!==s.entries.length || base.digest!==current.draft.draft_digest)
+      return conflict;
+    return {session:s,current};
+  }
+  function reviewed(value:unknown,key?:string){
+    const parsed=download.safeParse(value);
+    if(!parsed.success)return {code:400,status:'invalid_export_request'};
+    const {ref,review_id}=parsed.data;
+    const found=lookup(ref,key);
+    if(!('session' in found))return found;
+    const {session,current:{draft}}=found;
+    const valid=()=>session.review===review_id && session.stamp===ref.stamp && now()<session.expires;
+    if(!valid() || draft.generation_kind!=='ai' || draftContentDigest(draft)!==ref.digest)return conflict;
+    return {draft,version:ref.version,valid};
+  }
   async function run(value:unknown,key?:string){
     const parsed=command.safeParse(value);
     if(!parsed.success)return {code:400,status:'invalid_command'};
     const cmd=parsed.data;
-    const {caseId,version,digest,stamp}=cmd.ref;
-    prune();
-    const s=sessions.get(caseId);
-    if(!s || s.access!==key)return {code:403,status:'session_unavailable'};
-    const current=s.entries.at(-1)!;
-    if(stamp!==s.stamp || version!==s.entries.length || digest!==current.draft.draft_digest)return conflict;
+    const {caseId,version,stamp}=cmd.ref;
+    const found=lookup(cmd.ref,key);
+    if(!('session' in found))return found;
+    const {session:s,current}=found;
     if(!!s.changing!==(cmd.action==='regenerate'))return conflict;
     if(cmd.action==='check')return cmd.review_id===s.review?{code:200,status:'self_acknowledged'}:conflict;
     if(s.saving)return conflict;
@@ -111,5 +130,5 @@ export function documentRevisions(provider?:AiProvider,archive?:ReturnType<typeo
     s.saved=false;
     return view(caseId,s);
   }
-  return {start,run};
+  return {start,run,reviewed};
 }
