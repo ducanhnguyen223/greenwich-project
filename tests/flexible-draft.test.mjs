@@ -64,6 +64,28 @@ test('a changed recipient is blocked before review and a reviewer timeout return
   assert.equal(result.draft,undefined);
   assert.equal(reviews,1);
 });
+test('each sentence needs its own support without changing the displayed paragraph',async t=>{
+  const context={title:'Thông báo',turns:['Thông báo: Hẹn ở sân Mây lúc 6 giờ. Không mang đồ ăn.']};
+  const lines=['Hẹn ở sân Mây lúc 6 giờ.','Đề nghị không mang đồ ăn.'];
+  let evidence=[[0],[1]],seen;
+  const post=await client(t,{generate:async({input})=>{
+    const data=JSON.parse(input);
+    if(!data.sources)return JSON.stringify({paragraphs:[lines.join(' ')]});
+    seen=data.paragraphs;
+    return JSON.stringify({equivalent:true,issues:[],evidence});
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  const result=await write();
+  assert.deepEqual(seen,lines);
+  assert.equal(result.status,'review_required');
+  assert.deepEqual(result.draft.blocks,[{kind:'paragraph',text:lines.join(' ')}]);
+  evidence=[[0],[0]];
+  assert.equal((await write()).status,'semantic_mismatch');
+  evidence=[[0,1]];
+  assert.equal((await write()).code,502);
+});
+
 test('a valid sentence index must support the numbers in its paragraph',async t=>{
   const context={title:'Thông báo',turns:['Thông báo: Mở cửa lúc 8 giờ. Đóng cửa lúc 17 giờ.']};
   let evidence=[[1],[0]];
@@ -203,7 +225,7 @@ test('draft only confirmed flexible content, never a contract or a stale snapsho
 test('model prose must preserve evidence, including negation, without new parties, money, duties or bases',async t=>{
   const prompt='Thông báo: Nhóm Lam không họp ngày 10/02/2027.';
   let raw='';
-  const post=await client(t,simulatedReview(()=>raw,p=>p[0]===body));
+  const post=await client(t,simulatedReview(()=>raw,p=>p.length===1 && p[0]===body));
   const context={title:'Thông báo',turns:[prompt]};
   const {request_digest}=await post({context,confirm:true});
   const write=()=>post({context,request_digest},path);
