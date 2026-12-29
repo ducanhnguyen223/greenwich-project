@@ -81,7 +81,9 @@ export function softwareRequest(input:string) {
 export function localIntent(request:string) {
   const s=request.normalize('NFC').replace(/\s+/gu,' ');
   if (/không (?:cần|muốn|soạn|viết)|không phải (?!thiết bị|phòng |ngày |lúc )/iu.test(s)) return;
-  const meeting=/(?:cuộc |buổi )?họp/iu.test(s);
+  // A handover's purpose is evidence for the draft, not a second document request.
+  const subject=s.replace(/(bàn giao[^.;!?]*?) (?:để|nhằm|phục vụ) [^.;!?]*/giu,'$1');
+  const meeting=/họp/iu.test(subject);
   const template=selectTemplate(s);
   const named=explicitTitle(s);
   if(named)return {type:'document' as const,title:named,quotes:[request.slice(request.indexOf(':')+1).trim()].filter(Boolean),analysis:undefined};
