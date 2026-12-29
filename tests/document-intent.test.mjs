@@ -12,6 +12,20 @@ const cases = [
   ['Ghi biên bản cuộc họp nhóm vừa xong','Biên bản họp',[]],
   ['Tôi cần bàn giao công việc, không phải thiết bị','Biên bản bàn giao công việc',[]],
 ];
+test('a meeting can be the equipment purpose, not the requested minutes',async()=>{
+  for(const purpose of ['họp trực tuyến','phục vụ cuộc họp']){
+    const prompt='Bàn giao cho Lan 2 chiếc camera để '+purpose+'. Soạn biên bản nhé.';
+    const provider={generate:async()=>JSON.stringify({type:'device_handover',answers:{
+      'receiving_party.name':'Lan','items.0.name':'camera','items.0.quantity':'2',purpose
+    }})};
+    const result=await intake({prompt},provider);
+    assert.equal(result.status,'needs_input');
+    assert.equal(result.answers.purpose,purpose);
+    assert.equal(result.answers['items.0.quantity'],'2');
+  }
+  const minutes=await intake({prompt:'Ghi biên bản cuộc họp về việc bàn giao camera cho Lan.'});
+  assert.equal(minutes.title,'Biên bản họp');
+});
 test('explicit requested genre outranks an object mentioned in the body',async()=>{
   const prompt='Thông báo: Nhóm Tulip gửi báo cáo cho nhóm Hồng ngày 29/03/2027.';
   const provider={generate:async()=>JSON.stringify({type:'document',title:'Báo cáo',quotes:['Nhóm Tulip','nhóm Hồng']})};
