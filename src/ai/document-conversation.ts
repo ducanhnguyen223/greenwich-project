@@ -42,6 +42,7 @@ const labels={
 type Field=keyof typeof labels;
 const validTime=/^(?:[01]?\d|2[0-3])(?:(?:\s*giờ|h)(?:\s*[0-5]?\d)?|:[0-5]\d)(?:\s+(?:sáng|trưa|chiều|tối|đêm))?$/iu;
 const relativeDay=/(?:^|\s+)(hôm nay|ngày mai|mai|ngày kia|chủ nhật|thứ (?:hai|ba|tư|năm|sáu|bảy|[2-7]))$/iu;
+const daypart=/\s+(?:sáng|trưa|chiều|tối|đêm)$/iu;
 
 function explicitlyRejected(turn:string,quote:string){
   const [before,after,...more]=turn.split(quote.normalize('NFC').toLowerCase());
@@ -54,14 +55,43 @@ const meeting={
   room:/phòng\s+(?:họp\s+)?[A-Z0-9][\w-]*(?![\p{L}\d])/giu
 };
 
-export function roomEdit(turn:string,previous:string|undefined){
+function roomEdit(turn:string,previous:string|undefined){
   const prefix=previous?.match(/^phòng (?:họp )?/iu)?.[0];
   const match=/^(?:đổi|chuyển|sửa)(?: địa điểm| phòng)? (?:sang|thành|qua) ([a-z\d][\w-]{0,12})(?![\p{L}\d])(?: nhé)?(?:, (?:giờ|ngày) (?:vẫn )?(?:như cũ|giữ nguyên))?[.!]?$/iu.exec(turn);
   if(prefix && match && /^(?:[A-Z]|[A-Z]*\d[\w-]*)$/u.test(match[1]))return prefix+match[1];
 }
 
+// Only the drafting copy changes. A manual choice can retain additional clauses;
+// an implicit choice requires one complete clock and an explicit, standalone edit.
+function applyEdit(lines:string[],options:string[],pick?:string){
+  if(options.length!==2)return;
+  const [old,proposed]=options;
+  const last=lines.at(-1)??'';
+  const edit=roomEdit(last,old)??last.replace(/^(?:đổi|chuyển|sửa)(?: sang| thành| lại)?\s+/iu,'');
+  if(!edit.startsWith(proposed))return;
+  const original=lines.slice(0,-1).join('\n');
+  const [before,after,...others]=original.split(old);
+  if(after===undefined||others.length)return;
+  const tail=edit.slice(proposed.length);
+  const repeated=tail.split(/[.,;!\n]/u,1)[0];
+  if(repeated && (!/^\s/u.test(repeated)||!after.startsWith(repeated)||
+     !/^(?:$|[\s.,;!])/u.test(after.slice(repeated.length))))return;
+  const extra=tail.slice(repeated.length).replace(/^[.,;!\s]+/u,'');
+  if(pick===undefined){
+    if(!/^(?:đổi|chuyển|sửa) (?:sang|thành) /iu.test(last) ||
+       !validTime.test(old)||!validTime.test(proposed)||/[\p{L}\d]$/u.test(before) ||
+       (daypart.test(old)&&!daypart.test(proposed)) ||
+       (repeated && relativeDay.exec(repeated)?.index!==0) || !/^[.!]?$/u.test(tail.slice(repeated.length)))return;
+    const clocks=original.match(meeting.time);
+    if(clocks?.length!==1||clocks[0]!==old)return;
+  }
+  const updated=lines.slice(0,-1).map(line=>line.replace(old,()=>pick??proposed));
+  if(extra)updated.push(extra);
+  return updated;
+}
+
 // Replay user evidence instead of trusting a client-supplied summary or approval.
-export function conversation(context:Context,confirm=false) {
+function conversation(context:Context,confirm=false) {
   const {title,turns}=context;
   if(typeof turns[0]!=='string'||turns.length>32||
      turns.reduce((n,t)=>n+(typeof t==='string'?t.length:t.pick.length),0)>8000) return invalid;
@@ -86,14 +116,17 @@ export function conversation(context:Context,confirm=false) {
     missing.delete(key);
   }
   const conflict=()=>[...values].find(([,items])=>items.length>1);
+  let messages:string[]|undefined=[];
   for(const [index,turn] of turns.entries()){
     const pending=conflict();
     if(typeof turn!=='string'){
       if(!pending||!pending[1].includes(turn.pick))return invalid;
+      if(messages)messages=applyEdit(messages,pending[1],turn.pick);
       values.set(pending[0],[turn.pick]);
       continue;
     }
     if(pending)return invalid;
+    messages?.push(turn);
     const normalized=turn.normalize('NFC').toLowerCase();
     // A retraction can arrive without a replacement or even a model annotation.
     if(normalized.includes('không phải'))for(const [key,items] of values){
@@ -137,7 +170,12 @@ export function conversation(context:Context,confirm=false) {
           template.fields[k as keyof typeof template.fields].label.toLowerCase()===name))
         ?? [...values.keys()].find(k=>k.normalize('NFC').toLowerCase()===name) ?? raw;
       if(!turn.includes(quote))continue;
-      const timeLabel=['time','giờ','giờ hẹn','thời gian','giờ họp'].includes(name);
+      const day=relativeDay.exec(quote);
+      const time=day?quote.slice(0,day.index):quote;
+      const clock=time.normalize('NFC').replace(/^(?:lúc|vào)\s+/iu,'');
+      // A lone clock with a daypart is unambiguous even under a free-form label.
+      const timeLabel=['time','giờ','giờ hẹn','thời gian','giờ họp'].includes(name) ||
+        (!template && daypart.test(clock) && validTime.test(clock) && turn.match(meeting.time)?.length===1);
       if(parsed.has(key)&&!timeLabel)continue;
       if(!Object.hasOwn(patterns,key) && turn.split(quote).length===2 && spans.some(span=>span.includes(quote)))continue;
       if(explicitlyRejected(normalized,quote))continue;
@@ -147,20 +185,27 @@ export function conversation(context:Context,confirm=false) {
         else if(name!=='date')remember(key,quote);
       }else if(timeLabel){
         // Keep the same spans whether the model quotes the day separately or with the clock.
-        const day=relativeDay.exec(quote);
-        const time=day?quote.slice(0,day.index):quote;
         if(parsed.has('time')){
           if(day && !parsed.has('date') && values.get('time')?.includes(time))remember('date',day[1]);
           continue;
         }
-        const clock=time.normalize('NFC').replace(/^(?:lúc|vào)\s+/iu,'');
-        if(!validTime.test(clock)||(name==='thời gian'&&!day&&clock===time&&!/\s+(?:sáng|trưa|chiều|tối|đêm)$/iu.test(time))){
+        if(!validTime.test(clock)||(name==='thời gian'&&!day&&clock===time&&!daypart.test(time))){
           if(name!=='time')remember(key,quote);
           continue;
         }
-        remember('time',time);
+        const clocks=turn.match(meeting.time);
+        const full=clocks?.length===1 && clocks[0].replace(daypart,'')===clock ? clocks[0] : clock;
+        remember('time',full);
         if(day)remember('date',day[1]);
       }else remember(key,quote);
+    }
+    const change=conflict();
+    if(index && messages && change?.[0]==='time' && !template){
+      const updated=applyEdit(messages,change[1]);
+      if(updated && documentPlan({...context,turns:turns.slice(0,index+1)}, {},true,false).mode==='flexible'){
+        messages=updated;
+        values.set(change[0],[change[1][1]]);
+      }
     }
   }
   const details=Object.fromEntries([...values].filter(([,v])=>v.length===1).map(([k,v])=>[k,v[0]]));
@@ -178,9 +223,8 @@ export function conversation(context:Context,confirm=false) {
   if(plan.missing.includes('kỳ tính tiền thuê'))
     return {...state,next:'clarify',question:'Giá '+details.price+' được tính theo tháng hay theo kỳ nào khác?'};
   if(plan.missing.length)return {...state,next:'clarify',question:plan.question??'Bạn bổ sung giúp mình '+plan.missing.slice(0,2).map(label).join(' và ')+' nhé?'};
-  if(confirm && !plan.draftBlocks.length)
-    return {...state,next:'confirmed',request_digest:createHash('sha256').update(JSON.stringify(context)).digest('hex')};
-  return {...state,next:confirm?'confirmed':'confirm'};
+  return {...state,next:confirm?'confirmed':'confirm',...(confirm && !plan.draftBlocks.length?
+    {messages,request_digest:createHash('sha256').update(JSON.stringify(context)).digest('hex')}:{})};
 }
 
 export async function continueConversation(body:unknown,provider?:AiProvider){
