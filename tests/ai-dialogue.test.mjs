@@ -9,6 +9,53 @@ const first={type:'document',title:'Hợp đồng thuê nhà',quotes:['mười h
 const follow={type:'update',facts:[{key:'period',quote:'mỗi quý'}]};
 const stub=value=>({generate:async()=>JSON.stringify(value)});
 
+test('keep a qualified time verbatim across follow-ups without asking for it again',async()=>{
+  const time='9 giờ sáng chủ nhật';
+  const prompt='Nhắn mọi người đến đổi sách lúc '+time+'.';
+  const plan={outline:['Thông tin'],missing:['time','Địa điểm'],optional:[],sourceRequired:false};
+  const doc={type:'document',title:'Lời nhắn',quotes:[],facts:[{key:'time',quote:time}],plan};
+  const a=await intake({prompt},stub(doc));
+  assert.equal(a.details.time+' '+a.details.date,time);
+  assert.deepEqual(a.plan.missing,['Địa điểm']);
+  const b=await intake({context:a.context,message:'Ở sân trường.'},stub({
+    type:'update',facts:[{key:'Địa điểm',quote:'sân trường'}],plan}));
+  assert.equal(b.next,'confirm');
+  assert.equal(b.details.time+' '+b.details.date,time);
+  for(const quote of ['29 giờ sáng','9:75 tối','9 giờ hoặc 10 giờ']){
+    const bad=await intake({prompt:'Hẹn lúc '+quote},stub({...doc,facts:[{key:'time',quote}]}));
+    assert.equal(bad.details.time,undefined);
+    assert.doesNotMatch(bad.question,/time/);
+  }
+});
+
+test('a rejected recipient cannot become a fact or compete with the intended recipient',async()=>{
+  const prompt='Tôi là Lan, nhắn An, không phải Hà.';
+  const facts=[{key:'Người gửi',quote:'Lan'},{key:'Người nhận',quote:'Hà'}];
+  const doc={type:'document',title:'Lời nhắn',quotes:[],facts};
+  const a=await intake({prompt},stub(doc));
+  assert.equal(a.details['Người nhận'],undefined);
+  const b=await intake({prompt},stub({...doc,facts:[...facts,{key:'Người nhận',quote:'An'}]}));
+  assert.deepEqual(b.details,{'Người gửi':'Lan','Người nhận':'An'});
+  assert.equal(b.next,'confirm');
+  const c=await intake({context:b.context,message:'Không phải An, gửi Vy.'},stub({
+    type:'update',facts:[{key:'người nhận',quote:'Vy'}]}));
+  assert.deepEqual(c.details,{'Người gửi':'Lan','Người nhận':'Vy'});
+  assert.equal(c.next,'confirm');
+  const d=await intake({context:b.context,message:'Không phải An.'},stub({type:'update',facts:[]}));
+  assert.deepEqual(d.details,{'Người gửi':'Lan'});
+  assert.equal(d.next,'clarify');
+  assert.match(d.question,/Người nhận/);
+  assert.equal((await intake({context:d.context,confirm:true})).status,'invalid_input');
+  const e=await intake({context:d.context,message:'Vy.'},{generate:async({input})=>{
+    assert.deepEqual(JSON.parse(input).missing,['Người nhận']);
+    return JSON.stringify({type:'update',facts:[{key:'người nhận',quote:'Vy'}]});
+  }});
+  assert.equal(e.next,'confirm');
+  assert.deepEqual(e.details,c.details);
+  const f=await intake({context:b.context,message:'Không phải Anh.'},stub({type:'update',facts:[]}));
+  assert.equal(f.details['Người nhận'],'An');
+});
+
 test('a vague opening can become a new genre without treating the assistant question as evidence',async()=>{
   const prompt='Bên mình vừa gom sách cho góc đọc, giờ muốn viết gì đó.';
   const question='Bạn muốn nhắn tới ai và muốn họ biết điều gì?';

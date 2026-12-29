@@ -40,7 +40,14 @@ const labels={
   duration:'thời hạn thuê',price:'giá thuê',deposit:'tiền cọc',period:'kỳ tính tiền thuê'
 };
 type Field=keyof typeof labels;
-const validTime=/^(?:[01]?\d|2[0-3])(?:\s*giờ\s*|:|h)(?:[0-5]?\d)?$/iu;
+const validTime=/^(?:[01]?\d|2[0-3])(?:(?:\s*giờ|h)(?:\s*[0-5]?\d)?|:[0-5]\d)$/iu;
+const relativeDay=/(?:^|\s+)(hôm nay|ngày mai|mai|ngày kia|chủ nhật|thứ (?:hai|ba|tư|năm|sáu|bảy|[2-7]))$/iu;
+
+function explicitlyRejected(turn:string,quote:string){
+  const [before,after,...more]=turn.split(quote.normalize('NFC').toLowerCase());
+  return after!==undefined && !more.length && /(?:^|\s)không phải(?: là)?\s+$/u.test(before)
+    && /^(?:$|[,;.!?\n]|\s+mà\s)/u.test(after);
+}
 const meeting={
   date:/(?<!\d)\d{1,2}\/\d{1,2}\/\d{4}(?!\d)/gu,
   time:/(?<!\d)\d{1,2}(?:\s*giờ(?:\s*\d{1,2})?|:\d{2}|h\d{0,2})(?![\p{L}\d])/giu,
@@ -64,8 +71,20 @@ export function conversation(context:Context,confirm=false) {
   const patterns:Partial<Record<Field,RegExp>>=template && 'fields' in template?
     Object.fromEntries(Object.entries(template.fields).map(([key,f])=>[key,f.pattern])):
     /họp/iu.test(subject)&&!cancellation?meeting:{};
+  function label(key:string){
+    if(key==='time'&&!patterns.time)return 'giờ';
+    if(key==='date'&&!patterns.date)return 'ngày';
+    if(key==='room'&&!patterns.room)return 'địa điểm';
+    return Object.hasOwn(labels,key)?labels[key as Field]:key;
+  }
   const values=new Map<string,string[]>();
-  const missing=new Set<Field>();
+  const missing=new Set<string>();
+  function remember(key:string,quote:string){
+    const items=values.get(key)??[];
+    if(!items.includes(quote))items.push(quote);
+    values.set(key,items);
+    missing.delete(key);
+  }
   const conflict=()=>[...values].find(([,items])=>items.length>1);
   for(const [index,turn] of turns.entries()){
     const pending=conflict();
@@ -75,6 +94,13 @@ export function conversation(context:Context,confirm=false) {
       continue;
     }
     if(pending)return invalid;
+    const normalized=turn.normalize('NFC').toLowerCase();
+    // A retraction can arrive without a replacement or even a model annotation.
+    if(normalized.includes('không phải'))for(const [key,items] of values){
+      if(Object.hasOwn(patterns,key)||items.length!==1||!explicitlyRejected(normalized,items[0]))continue;
+      values.set(key,[]);
+      missing.add(key);
+    }
     const rooms=values.get('room');
     const replacement=roomEdit(turn,rooms?.[0]);
     if(rooms && replacement && !rooms.includes(replacement))rooms.push(replacement);
@@ -108,14 +134,28 @@ export function conversation(context:Context,confirm=false) {
       const name=raw.normalize('NFC').toLowerCase();
       const key=(Object.keys(patterns) as Field[]).find(k=>k===name||labels[k]===name||
         (template && 'fields' in template && k in template.fields &&
-          template.fields[k as keyof typeof template.fields].label.toLowerCase()===name))??raw;
+          template.fields[k as keyof typeof template.fields].label.toLowerCase()===name))
+        ?? [...values.keys()].find(k=>k.normalize('NFC').toLowerCase()===name) ?? raw;
       if(parsed.has(key)||!turn.includes(quote))continue;
       if(!Object.hasOwn(patterns,key) && turn.split(quote).length===2 && spans.some(span=>span.includes(quote)))continue;
-      if(key==='date'&&!handoverDateSchema.safeParse(conversationDate(quote)).success)continue;
-      if(key==='time'&&!validTime.test(quote))continue;
-      const items=values.get(key)??[];
-      if(!items.includes(quote))items.push(quote);
-      values.set(key,items);
+      if(explicitlyRejected(normalized,quote))continue;
+      if(name==='date'||name==='ngày'){
+        if(handoverDateSchema.safeParse(conversationDate(quote)).success||relativeDay.exec(quote)?.index===0)
+          remember('date',quote);
+        else if(name!=='date')remember(key,quote);
+      }else if(name==='time'||name==='giờ'||name==='thời gian'){
+        // Keep the same spans whether the model quotes the day separately or with the clock.
+        const day=relativeDay.exec(quote);
+        const time=day?quote.slice(0,day.index):quote;
+        const clock=time.normalize('NFC').replace(/^(?:lúc|vào)\s+/iu,'')
+          .replace(/\s+(?:sáng|trưa|chiều|tối|đêm)$/iu,'');
+        if(!validTime.test(clock)||(name==='thời gian'&&!day&&clock===time)){
+          if(name!=='time')remember(key,quote);
+          continue;
+        }
+        remember('time',time);
+        if(day)remember('date',day[1]);
+      }else remember(key,quote);
     }
   }
   const details=Object.fromEntries([...values].filter(([,v])=>v.length===1).map(([k,v])=>[k,v[0]]));
@@ -124,14 +164,15 @@ export function conversation(context:Context,confirm=false) {
   if(plan.leaveDay && !Object.values(details).includes(plan.leaveDay))details['ngày nghỉ']??=plan.leaveDay;
   const state={status:'recognized' as const,context,title,details,plan};
   if(confirm && (pending||missing.size||plan.missing.length))return invalid;
-  if(pending)return {...state,next:'choose',options:pending[1],question:'Bạn muốn dùng '+(labels[pending[0] as Field]??pending[0])+' nào?'};
+  if(pending)return {...state,next:'choose',options:pending[1],question:'Bạn muốn dùng '+label(pending[0])+' nào?'};
   if(plan.missing.includes('chỗ trống trong yêu cầu gốc'))
     return {...state,next:'clarify',question:'Bạn sửa chỗ trống trong yêu cầu gốc rồi gửi lại nhé.'};
   const gap=[...missing][0];
-  if(gap)return {...state,next:'clarify',question:'Bạn muốn thay '+labels[gap]+' bằng thông tin nào?'};
+  if(gap)return {...state,plan:{...plan,missing:[...new Set([gap,...plan.missing])]},
+    next:'clarify',question:'Bạn muốn thay '+label(gap)+' bằng thông tin nào?'};
   if(plan.missing.includes('kỳ tính tiền thuê'))
     return {...state,next:'clarify',question:'Giá '+details.price+' được tính theo tháng hay theo kỳ nào khác?'};
-  if(plan.missing.length)return {...state,next:'clarify',question:plan.question??'Bạn bổ sung giúp mình '+plan.missing.slice(0,2).join(' và ')+' nhé?'};
+  if(plan.missing.length)return {...state,next:'clarify',question:plan.question??'Bạn bổ sung giúp mình '+plan.missing.slice(0,2).map(label).join(' và ')+' nhé?'};
   if(confirm && !plan.draftBlocks.length)
     return {...state,next:'confirmed',request_digest:createHash('sha256').update(JSON.stringify(context)).digest('hex')};
   return {...state,next:confirm?'confirmed':'confirm'};

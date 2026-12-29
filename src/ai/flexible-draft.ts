@@ -110,10 +110,16 @@ function effectiveMessages(context:UserContext){
     const [old,proposed]=previous.options;
     const last=lines.pop()??'';
     const edit=roomEdit(last,old)??last.replace(/^(?:đổi|chuyển|sửa)(?: sang| thành| lại)?\s+/iu,'');
-    if(!edit?.startsWith(proposed)||!/^($|[.,;!\n])/u.test(edit.slice(proposed.length)))return;
+    if(!edit?.startsWith(proposed))return;
     const original=lines.join('\n');
-    if(original.split(old).length!==2)return;
-    const extra=edit.slice(proposed.length).replace(/^[.,;!\s]+/u,'');
+    const [,after,...others]=original.split(old);
+    if(after===undefined||others.length)return;
+    // An edit may repeat adjacent context (the unchanged day after a new hour).
+    const tail=edit.slice(proposed.length);
+    const repeated=tail.split(/[.,;!\n]/u,1)[0];
+    if(repeated && (!/^\s/u.test(repeated)||!after.startsWith(repeated)||
+       !/^(?:$|[\s.,;!])/u.test(after.slice(repeated.length))))return;
+    const extra=tail.slice(repeated.length).replace(/^[.,;!\s]+/u,'');
     lines.splice(0,lines.length,original.replace(old,()=>turn.pick));
     if(extra)lines.push(extra);
   }
