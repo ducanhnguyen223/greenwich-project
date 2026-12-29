@@ -498,6 +498,26 @@ rendered page. No font files are distributed.
 Run `node --test tests/ai-review.test.mjs tests/handover-docx.test.mjs` for
 offline cases. The export test uses real DOCX and a simulated PDF converter.
 
+## Phiên bản nháp linh hoạt / Flexible draft revisions
+
+Sau khi xác nhận dữ kiện, có thể sửa từng đoạn hoặc nhờ AI đổi văn phong.
+Sửa, khôi phục và thay đổi dữ kiện đều yêu cầu rà soát lại. Khi không có
+AI, chỉ cho chỉnh khoảng trắng và dấu chấm cuối câu. Chỉ dùng dữ liệu giả.
+
+Opt in with `X-Document-Access: start` on `POST /api/documents/drafts`.
+Keep the returned access value in tab memory only. Send it in the same header
+with the latest `ref` in the JSON body of `POST /api/documents/revisions`.
+Use `edit` or `rewrite` for one paragraph; `restore` creates a new version.
+Use `change` to invalidate the review before reconfirming facts and calling
+`regenerate` with the extended conversation. A `review` is self-acknowledgement;
+`check` does not authorize export. Sessions expire after one hour (50 versions).
+
+Storage is off by default. Only bind `documentArchive(db, identity)` to a
+trusted single-owner instance. Explicit `save` snapshots the case history;
+server-side `open` returns it for confirmation, not a reusable review.
+No account login, shared archive or flexible file export is enabled.
+See `tests/document-revisions.test.mjs` for the request shapes.
+
 ## Tài liệu tham khảo / References
 
 - Chính phủ Việt Nam, [Nghị định 30/2020/NĐ-CP về công tác văn thư](https://vanban.chinhphu.vn/default.aspx?docid=199378&pageid=27160).
