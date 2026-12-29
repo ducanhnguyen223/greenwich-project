@@ -40,7 +40,7 @@ const labels={
   duration:'thời hạn thuê',price:'giá thuê',deposit:'tiền cọc',period:'kỳ tính tiền thuê'
 };
 type Field=keyof typeof labels;
-const validTime=/^(?:[01]?\d|2[0-3])(?:(?:\s*giờ|h)(?:\s*[0-5]?\d)?|:[0-5]\d)$/iu;
+const validTime=/^(?:[01]?\d|2[0-3])(?:(?:\s*giờ|h)(?:\s*[0-5]?\d)?|:[0-5]\d)(?:\s+(?:sáng|trưa|chiều|tối|đêm))?$/iu;
 const relativeDay=/(?:^|\s+)(hôm nay|ngày mai|mai|ngày kia|chủ nhật|thứ (?:hai|ba|tư|năm|sáu|bảy|[2-7]))$/iu;
 
 function explicitlyRejected(turn:string,quote:string){
@@ -50,7 +50,7 @@ function explicitlyRejected(turn:string,quote:string){
 }
 const meeting={
   date:/(?<!\d)\d{1,2}\/\d{1,2}\/\d{4}(?!\d)/gu,
-  time:/(?<!\d)\d{1,2}(?:\s*giờ(?:\s*\d{1,2})?|:\d{2}|h\d{0,2})(?![\p{L}\d])/giu,
+  time:/(?<!\d)\d{1,2}(?:\s*giờ(?:\s*\d{1,2})?|:\d{2}|h\d{0,2})(?:\s+(?:sáng|trưa|chiều|tối|đêm))?(?![\p{L}\d])/giu,
   room:/phòng\s+(?:họp\s+)?[A-Z0-9][\w-]*(?![\p{L}\d])/giu
 };
 
@@ -136,20 +136,25 @@ export function conversation(context:Context,confirm=false) {
         (template && 'fields' in template && k in template.fields &&
           template.fields[k as keyof typeof template.fields].label.toLowerCase()===name))
         ?? [...values.keys()].find(k=>k.normalize('NFC').toLowerCase()===name) ?? raw;
-      if(parsed.has(key)||!turn.includes(quote))continue;
+      if(!turn.includes(quote))continue;
+      const timeLabel=['time','giờ','giờ hẹn','thời gian','giờ họp'].includes(name);
+      if(parsed.has(key)&&!timeLabel)continue;
       if(!Object.hasOwn(patterns,key) && turn.split(quote).length===2 && spans.some(span=>span.includes(quote)))continue;
       if(explicitlyRejected(normalized,quote))continue;
       if(name==='date'||name==='ngày'){
         if(handoverDateSchema.safeParse(conversationDate(quote)).success||relativeDay.exec(quote)?.index===0)
           remember('date',quote);
         else if(name!=='date')remember(key,quote);
-      }else if(name==='time'||name==='giờ'||name==='thời gian'){
+      }else if(timeLabel){
         // Keep the same spans whether the model quotes the day separately or with the clock.
         const day=relativeDay.exec(quote);
         const time=day?quote.slice(0,day.index):quote;
-        const clock=time.normalize('NFC').replace(/^(?:lúc|vào)\s+/iu,'')
-          .replace(/\s+(?:sáng|trưa|chiều|tối|đêm)$/iu,'');
-        if(!validTime.test(clock)||(name==='thời gian'&&!day&&clock===time)){
+        if(parsed.has('time')){
+          if(day && !parsed.has('date') && values.get('time')?.includes(time))remember('date',day[1]);
+          continue;
+        }
+        const clock=time.normalize('NFC').replace(/^(?:lúc|vào)\s+/iu,'');
+        if(!validTime.test(clock)||(name==='thời gian'&&!day&&clock===time&&!/\s+(?:sáng|trưa|chiều|tối|đêm)$/iu.test(time))){
           if(name!=='time')remember(key,quote);
           continue;
         }

@@ -43,7 +43,7 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
     const norm=(s:string)=>s.normalize('NFC').trim().toLowerCase();
     const known=new Set([...Object.keys(details),...optional].map(norm));
     if(details.date)known.add('ngày');
-    if(details.time)known.add('giờ');
+    if(details.time)known.add('giờ').add('giờ hẹn');
     if(details.time && details.date)known.add('thời gian');
     for(const field of proposal.missing){
       if(day && norm(field).split(' và ').every(part=>

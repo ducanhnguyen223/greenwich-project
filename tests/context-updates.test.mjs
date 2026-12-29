@@ -54,6 +54,29 @@ test('a clock under a Vietnamese time label is not a second schedule when the ne
   assert.deepEqual(d.details,{'thời gian':'hai ngày'});
 });
 
+test('a labelled appointment clock and time refer to one choice, not simultaneous schedules',async()=>{
+  const stub=value=>({generate:async()=>JSON.stringify(value)});
+  const a=await intake({prompt:'Tập kịch lúc 4 giờ chiều thứ sáu.'},stub({
+    type:'document',title:'Thông báo',quotes:[],facts:[{key:'giờ hẹn',quote:'4 giờ chiều'}]}));
+  const b=await intake({context:a.context,message:'Đổi sang 6 giờ chiều thứ sáu.'},
+    stub({type:'update',facts:[{key:'time',quote:'6 giờ chiều'}]}));
+  assert.deepEqual(b.options,['4 giờ chiều','6 giờ chiều']);
+  assert.equal((await intake({context:b.context,confirm:true})).status,'invalid_input');
+});
+
+test('one clock with a daypart does not conflict with its own annotation',async()=>{
+  const prompt='Hẹn ở xưởng lúc 2 giờ chiều thứ ba.';
+  for(const key of ['giờ hẹn','time']){
+    const view=await intake({prompt},{generate:async()=>JSON.stringify({
+      type:'document',title:'Thông báo họp',quotes:[],
+      facts:[{key,quote:'2 giờ chiều thứ ba'}],
+      plan:{outline:['Hẹn gặp'],optional:[],missing:[],sourceRequired:false}
+    })});
+    assert.equal(view.next,'confirm');
+    assert.deepEqual(view.details,{time:'2 giờ chiều',date:'thứ ba'});
+  }
+});
+
 test('retain literal durations and prices without converting units or asking twice',async()=>{
   for(const [duration,price,amount] of [['một năm','năm triệu','hai tháng'],['18 tháng','4 triệu','3 tháng']]){
     const prompt='Soạn hợp đồng thuê nhà trong '+duration+', giá là '+price+', đặt cọc bằng '+amount+' tiền nhà.';
