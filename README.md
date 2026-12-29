@@ -498,6 +498,16 @@ rendered page. No font files are distributed.
 Run `node --test tests/ai-review.test.mjs tests/handover-docx.test.mjs` for
 offline cases. The export test uses real DOCX and a simulated PDF converter.
 
+## Bắt đầu bằng hội thoại / AI-first drafting
+
+Gửi `{prompt}` tới `POST /api/intake` mà không cần chọn mẫu. Khi mục đích chưa rõ,
+gửi lại `{context, message}` để trả lời câu hỏi. Chỉ xác nhận sau khi kiểm tra
+toàn bộ lời đã gửi. Xác nhận dữ kiện không phải duyệt bản nháp hay cho phép xuất.
+
+Start with a free-form request. Return the supplied context with your reply.
+Only user messages supply facts. Source-dependent requests still require evidence;
+confirming the request does not approve a draft or unlock export.
+
 ## Phiên bản nháp linh hoạt / Flexible draft revisions
 
 Sau khi xác nhận dữ kiện, có thể sửa từng đoạn hoặc nhờ AI đổi văn phong.

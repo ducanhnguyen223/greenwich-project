@@ -131,6 +131,7 @@ test('intake checks size and field paths before calling AI and reports safe prov
 
   for (const [error, status, code] of [
     [new ProviderError('timeout'), 504, 'provider_timeout'],
+    [new ProviderError('preview_limit'), 503, 'preview_limit'],
     [new ProviderError('authentication'), 503, 'provider_unavailable'],
     [new ProviderError('rate_limit'), 503, 'provider_unavailable'],
     [null, 502, 'provider_invalid_response'],

@@ -7,8 +7,9 @@ import {ProviderError,type AiProvider} from './provider.ts';
 const label=text.refine(s=>/^\p{L}[\p{L}\p{M} _-]{0,59}$/u.test(s) && !Object.hasOwn(Object.prototype,s));
 const facts=z.array(z.strictObject({key:label,quote:text})).max(32);
 const heading=text.refine(s=>s.length<=100&&!/[\r\n<>{}]/u.test(s));
+export const questionText=text.refine(s=>s.length<=240 && /^[^?<>{}\r\n]+\?$/u.test(s));
 const plan=z.strictObject({outline:z.array(heading).min(1).max(10),optional:z.array(heading).max(8),
-  missing:z.array(heading).max(4),sourceRequired:z.boolean()}).optional();
+  missing:z.array(heading).max(4),question:questionText.optional(),sourceRequired:z.boolean()}).optional();
 export const annotation=z.strictObject({index:z.number().int().min(0).max(31),facts,plan});
 export type Annotation=z.infer<typeof annotation>;
 export const factPrompt='Thêm "facts":[{"key":"nhãn ngắn","quote":"cụm nguyên văn"}]. '+
@@ -19,6 +20,10 @@ export const factPrompt='Thêm "facts":[{"key":"nhãn ngắn","quote":"cụm ngu
   'Đề xuất 2–6 mục đúng loại văn bản, chỉ tên mục. Nếu có thể viết nháp hữu ích ngay thì missing=[]; '+
   'chỉ hỏi tối đa hai dữ kiện cốt lõi mà nếu thiếu sẽ làm sai mục đích văn bản, '+
   'không hỏi lại điều đã biết hoặc điều tùy chọn. Thiếu tên, chữ ký, lời kết thường chỉ là optional. '+
+  'Nếu missing có phần cần hỏi, thêm plan.question: một câu hỏi tự nhiên bằng tiếng Việt kết thúc bằng ?, '+
+  'bám vào việc người dùng đang làm, chỉ hỏi phần còn thiếu. Không xin thông tin bí mật. '+
+  'Phân biệt chủ đề được nhắc đến với việc thực sự cần làm. Không ép theo mẫu. '+
+  'Giữ cả người viết, người nhận, việc muốn nhờ và chi tiết đã nêu trong facts nếu có. '+
   'Nếu xin nghỉ một ngày cụ thể, trích ngày đó với key "ngày nghỉ", không yêu cầu hai mốc thời gian. '+
   'sourceRequired=true nếu cần căn cứ hoặc tạo nghĩa vụ. Không điền nội dung thay người dùng. ';
 
@@ -36,7 +41,7 @@ export async function interpretReply(provider:AiProvider,title:string,known:Reco
     const value=JSON.parse(raw);
     if(value?.type==='new_request'){checkMembers(raw,1);return null;}
     const parsed=update.parse(value);
-    checkMembers(raw,2+parsed.facts.length*2+(parsed.plan?5:0));
+    checkMembers(raw,2+parsed.facts.length*2+(parsed.plan?1+Object.keys(parsed.plan).length:0));
     if(!parsed.facts.every(f=>message.includes(f.quote)))throw new Error();
     return parsed;
   }catch{throw new ProviderError('invalid_response');}
@@ -51,7 +56,7 @@ const suggestion=z.strictObject({
 
 export function modelIntent(raw:string,value:unknown,request:string) {
   const {title,quotes,facts,plan}=suggestion.parse(value);
-  checkMembers(raw,3+(facts?1+facts.length*2:0)+(plan?5:0));
+  checkMembers(raw,3+(facts?1+facts.length*2:0)+(plan?1+Object.keys(plan).length:0));
   if(!quotes.every(q=>request.includes(q))||facts?.some(f=>!request.includes(f.quote)))throw new Error();
   return {type:'document' as const,title:explicitTitle(request)??title,quotes:[...new Set(quotes)],
     analysis:{facts:facts??[],...(plan?{plan}:{})}};

@@ -131,7 +131,7 @@ export function conversation(context:Context,confirm=false) {
   if(gap)return {...state,next:'clarify',question:'Bạn muốn thay '+labels[gap]+' bằng thông tin nào?'};
   if(plan.missing.includes('kỳ tính tiền thuê'))
     return {...state,next:'clarify',question:'Giá '+details.price+' được tính theo tháng hay theo kỳ nào khác?'};
-  if(plan.missing.length)return {...state,next:'clarify',question:'Bạn bổ sung giúp mình '+plan.missing.slice(0,2).join(' và ')+' nhé?'};
+  if(plan.missing.length)return {...state,next:'clarify',question:plan.question??'Bạn bổ sung giúp mình '+plan.missing.slice(0,2).join(' và ')+' nhé?'};
   if(confirm && !plan.draftBlocks.length)
     return {...state,next:'confirmed',request_digest:createHash('sha256').update(JSON.stringify(context)).digest('hex')};
   return {...state,next:confirm?'confirmed':'confirm'};

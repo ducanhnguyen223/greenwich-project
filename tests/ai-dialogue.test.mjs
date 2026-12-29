@@ -9,6 +9,53 @@ const first={type:'document',title:'Hợp đồng thuê nhà',quotes:['mười h
 const follow={type:'update',facts:[{key:'period',quote:'mỗi quý'}]};
 const stub=value=>({generate:async()=>JSON.stringify(value)});
 
+test('a vague opening can become a new genre without treating the assistant question as evidence',async()=>{
+  const prompt='Bên mình vừa gom sách cho góc đọc, giờ muốn viết gì đó.';
+  const question='Bạn muốn nhắn tới ai và muốn họ biết điều gì?';
+  const a=await intake({prompt},stub({type:'clarify',question}));
+  assert.equal(a.status,'unknown');
+  assert.equal(a.question,question);
+  assert.deepEqual(a.context,{opening:[prompt]});
+  assert.equal((await intake({context:a.context,confirm:true})).status,'invalid_input');
+  const message='Nhắn các bạn trong xóm ghé đổi sách vào chiều thứ bảy.';
+  const b=await intake({context:a.context,message},{generate:async({input})=>{
+    assert.equal(JSON.parse(input).prompt,prompt+'\n'+message);
+    return JSON.stringify({type:'document',title:'Lời rủ đổi sách',quotes:['góc đọc','chiều thứ bảy'],
+      plan:{outline:['Lời mời','Cách tham gia'],missing:[],optional:['Địa chỉ'],sourceRequired:false}});
+  }});
+  assert.equal(b.next,'confirm');
+  assert.equal(b.request_digest,undefined);
+  assert.ok((await intake({context:b.context,confirm:true})).request_digest);
+  assert.equal((await intake({context:a.context,message:'x'.repeat(8000)})).status,'invalid_input');
+  await assert.rejects(intake({prompt},stub({type:'clarify',question,approved:true})),{code:'invalid_response'});
+});
+
+test('a mention of a meeting is not a scheduled meeting and an incidental leave request needs no dates',async()=>{
+  const plan={outline:['Chủ đề','Câu hỏi'],optional:[],missing:[],sourceRequired:false};
+  for(const prompt of ['Mời mọi người góp ý về cách họp của nhóm.', 'Khảo sát trải nghiệm xin nghỉ phép tại công ty.']){
+    const a=await intake({prompt},stub({type:'document',title:'Phiếu lấy ý kiến',quotes:[],plan}));
+    assert.equal(a.next,'confirm',prompt);
+    assert.deepEqual(a.plan.missing,[]);
+  }
+});
+
+test('ask in context once, dropping stale questions when only part of a proposed gap remains',async()=>{
+  const question='Bạn muốn những người tham gia mang theo gì?';
+  const plan={outline:['Nội dung','Chuẩn bị'],missing:['Vật cần mang'],question,optional:[],sourceRequired:false};
+  const request={type:'document',title:'Lời nhắn',quotes:[],facts:[{key:'Nơi gặp',quote:'bờ hồ'}],plan};
+  const prompt='Nhắn cả đội ghé bờ hồ, nhắc mang đồ nữa.';
+  const a=await intake({prompt},stub(request));
+  assert.equal(a.question,question);
+  const b=await intake({context:a.context,message:'Mỗi người một bình nước.'},stub({
+    type:'update',facts:[{key:'Vật cần mang',quote:'một bình nước'}],plan}));
+  assert.equal(b.next,'confirm');
+  assert.equal(b.question,undefined);
+  const c=await intake({prompt},stub({...request,plan:{...plan,missing:['Nơi gặp','Vật cần mang'],
+    question:'Bạn gặp ở đâu và muốn mọi người mang theo gì?'}}));
+  assert.doesNotMatch(c.question,/ở đâu/);
+  assert.match(c.question,/Vật cần mang/);
+});
+
 test('Vietnamese field labels and stable keys describe one fact, even across turns',async()=>{
   const a=await intake({prompt:'Hợp đồng thuê nhà một năm, giá năm triệu, cọc bằng hai tháng.'},
     stub({...first,quotes:[],facts:[{key:'Thời hạn thuê',quote:'một năm'},

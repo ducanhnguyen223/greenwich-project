@@ -7,7 +7,7 @@ import { checkMembers } from './candidate.ts';
 import { maxHandoverItems } from '../handover-items.ts';
 import { conversationDate, handoverDateSchema } from '../handover-date.ts';
 import { agreementIntake } from './agreement-intake.ts';
-import { clarify, factPrompt, localIntent, modelIntent, softwareRequest } from './document-intent.ts';
+import { clarify, factPrompt, localIntent, modelIntent, questionText, softwareRequest } from './document-intent.ts';
 import { startConversation, continueConversation } from './document-conversation.ts';
 import { deviceClauses, deviceLookup, handoverEdit, messageFacts } from './handover-message.ts';
 
@@ -45,6 +45,10 @@ const labels: Record<string, string> = {
 };
 const fields = Object.keys(labels);
 const start = z.strictObject({ prompt: conversationText });
+const openingReply=z.strictObject({
+  context:z.strictObject({opening:z.array(conversationText).min(1).max(31)}),message:conversationText
+});
+const clarification=z.strictObject({type:z.literal('clarify'),question:questionText});
 const partial = z.partialRecord(z.enum(fields), text);
 const document_type = 'device_handover';
 const state = { document_type: z.literal(document_type).optional(), answers: partial.transform(omitPending),
@@ -163,7 +167,9 @@ async function extract(prompt: string, provider: AiProvider) {
       '{"type":"document","title":"tên loại văn bản tiếng Việt","quotes":["cụm dữ kiện nguyên văn"],"facts":[]}. '+factPrompt+
       'Giữ vai trò, ngày giờ, số tiền và đơn vị đúng như prompt, tối đa 32 cụm. Không tính thêm, không tự điền. ' +
       'Phân biệt mời họp với ghi biên bản; bàn giao công việc không phải thiết bị. ' +
-      'Chưa rõ mục đích: {"type":"unknown","answers":{}}. ' +
+      'Nếu chưa rõ người dùng muốn đạt điều gì, trả {"type":"clarify","question":"một câu hỏi ngắn?"}. ' +
+      'Hỏi gợi mở theo ngữ cảnh, không hỏi tên mẫu hoặc thông tin bí mật. Nếu đã rõ mục đích, '+
+      'tự chọn kiểu văn bản phù hợp kể cả khi người dùng chỉ kể chuyện. ' +
       'Chỉ với giao nhận thiết bị mới dùng JSON {type,answers} theo hướng dẫn sau. ' +
       'Nhiều dòng: type multiple_items, tách từng thiết bị theo thứ tự, khóa phẳng items.0.name, items.1.name... ' +
       'Mỗi dòng cần tên, đánh số liên tục từ 0. Dùng cùng các cột như items.0, không gộp tên hoặc đổi số lượng giữa các dòng. ' +
@@ -183,6 +189,10 @@ async function extract(prompt: string, provider: AiProvider) {
   try {
     if (Buffer.byteLength(raw) > 250_000) throw new Error();
     const value=JSON.parse(raw);
+    if(value?.type==='clarify'){
+      checkMembers(raw,2);
+      return clarification.parse(value);
+    }
     if (value?.type==='document') return modelIntent(raw,value,prompt);
     const result = extraction.parse(value);
     checkMembers(raw, 2 + Object.keys(result.answers).length);
@@ -279,7 +289,14 @@ function comparable(field: string, value: string) {
 }
 
 export async function intake(body: unknown, provider?: AiProvider) {
-  if (body && typeof body==='object' && 'context' in body) return continueConversation(body,provider);
+  let opening:string[]|undefined;
+  if (body && typeof body==='object' && 'context' in body) {
+    const reply=openingReply.safeParse(body);
+    if(!reply.success || !provider)return continueConversation(body,provider);
+    // No document has been selected yet. Only user messages become evidence.
+    opening=[...reply.data.context.opening,reply.data.message];
+    body={prompt:opening.join('\n')};
+  }
   const initial = start.safeParse(body);
   if (initial.success) {
     const route=softwareRequest(initial.data.prompt);
@@ -302,7 +319,8 @@ export async function intake(body: unknown, provider?: AiProvider) {
     const result = provider && !listed?.pendingParty ? await extract(prompt,provider) : listed ?? offline(prompt);
     if ('title' in result)
       return {...startConversation(result.title,prompt,result.analysis),quotes:result.quotes,request:prompt};
-    if (result.type==='unknown' || result.type==='unsupported') return clarify();
+    if (result.type==='clarify'||result.type==='unknown' || result.type==='unsupported')
+      return {...clarify('question' in result?result.question:undefined),...(provider?{context:{opening:opening??[prompt]}}:{})};
     if (provider && localIntent(prompt)) return clarify('Bạn cần lập văn bản cho việc gì? Mình chưa xác định chắc loại văn bản.');
     const rows = result.type === 'multiple_items' && Object.keys(result.answers).length > 0;
     if (result.type !== 'device_handover' && !rows) return { status: result.type };
