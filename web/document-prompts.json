@@ -1,0 +1,32 @@
+[
+  {
+    "title": "Thư mời họp",
+    "prompt": "Viết thư mời họp gửi nhóm Biên tập để rà soát bản tin mùa hè lúc 9 giờ ngày 14/06/2027 tại phòng Trúc.",
+    "hint": "Nêu người nhận, chủ đề, thời gian và địa điểm."
+  },
+  {
+    "title": "Đơn xin nghỉ phép",
+    "prompt": "Soạn đơn xin nghỉ phép gửi Phòng Nhân sự. Tôi là Lê An, xin nghỉ ngày 18/06/2027 vì việc gia đình.",
+    "hint": "Nêu ngày nghỉ và nơi nhận đơn. Lý do là tùy chọn."
+  },
+  {
+    "title": "Thông báo",
+    "prompt": "Thông báo: Phòng đọc Cánh Diều đóng cửa ngày 21/06/2027 để kiểm kê tài liệu. Phòng đọc mở cửa trở lại lúc 8 giờ ngày 22/06/2027.",
+    "hint": "Nêu thay đổi và thời điểm áp dụng."
+  },
+  {
+    "title": "Biên bản họp",
+    "prompt": "Ghi biên bản họp nhóm Minh Họa ngày 16/06/2027 tại phòng Lan. Nhóm đã chọn tranh màu nước cho trang bìa. Nhóm chưa chọn ngày in.",
+    "hint": "Phân biệt nội dung đã thống nhất với việc còn bỏ ngỏ."
+  },
+  {
+    "title": "Biên bản bàn giao thiết bị",
+    "prompt": "Công ty tôi vừa cấp cho nhân viên Nguyễn Văn A một chiếc MacBook Air M4 để làm việc, giúp tôi soạn giấy tờ bàn giao.",
+    "hint": "Mẫu thử cần bổ sung thông tin hai bên và thiết bị."
+  },
+  {
+    "title": "Hợp đồng thuê nhà",
+    "prompt": "Soạn hợp đồng thuê nhà 12 tháng, tiền thuê 5 triệu mỗi tháng, đặt cọc 2 tháng.",
+    "hint": "Chỉ phác thảo. Chưa đủ nguồn để soạn và xuất hợp đồng."
+  }
+]

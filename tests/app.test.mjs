@@ -39,6 +39,33 @@ test('serves local health without framework identity or cacheable responses', as
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
 });
 
+test('prompt examples enter ordinary intake without template IDs or export privileges', async () => {
+  const res = await fetch(base + '/document-prompts.json');
+  assert.equal(res.status, 200);
+  const examples = await res.json();
+  assert.equal(new Set(examples.map(e => e.title)).size, examples.length);
+  for (const {title, prompt, hint, ...extra} of examples) {
+    assert.deepEqual(extra, {});
+    assert.ok(title.trim() && hint.trim() && prompt.trim());
+    const response = await fetch(base + '/api/intake', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prompt}),
+    });
+    assert.equal(response.status, 200, title);
+    const view = await response.json();
+    assert.equal(view.request_digest, undefined);
+    if (title === 'Biên bản bàn giao thiết bị') {
+      assert.equal(view.status, 'needs_input');
+      continue;
+    }
+    assert.equal(view.next, 'confirm', title);
+    assert.equal(view.title, title === 'Đơn xin nghỉ phép' ? 'Xin nghỉ phép' : title);
+    assert.deepEqual(view.context.turns, [prompt]);
+    assert.equal(view.plan.sourceRequired, title === 'Hợp đồng thuê nhà', title);
+    assert.ok(view.plan.exportBlocks.length);
+  }
+  assert.ok(examples.some(e => e.title === 'Thư mời họp'));
+});
+
 test('accepts real JSON facts over HTTP and returns trimmed validated data', async () => {
   const input = facts();
   input.place = '  Phòng mẫu  ';
