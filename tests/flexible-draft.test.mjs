@@ -16,6 +16,18 @@ async function client(t,provider){
   };
 }
 const path='documents/drafts';
+test('keep the stated self-introduction even if the reviewer accepts a different pronoun',async t=>{
+  const context={title:'Đơn xin nghỉ phép',turns:['Tôi là Mai Hà, xin nghỉ ngày 23/06/2027.']};
+  let pronoun='Em';
+  const post=await client(t,simulatedReview(()=>JSON.stringify({
+    paragraphs:[pronoun+' là Mai Hà, xin nghỉ phép ngày 23/06/2027.']
+  }),()=>true));
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  assert.equal((await write()).status,'semantic_mismatch');
+  pronoun='Tôi';
+  assert.equal((await write()).status,'review_required');
+});
 test('a beneficiary cannot speak for the writer just because its name occurs in the source',async t=>{
   const context={title:'Thư cảm ơn',turns:['Viết thư cảm ơn gửi tổ Lụa Tím vì đã chuẩn bị bàn ghế cho lớp Măng.']};
   let body='Lớp Măng xin cảm ơn tổ Lụa Tím đã chuẩn bị bàn ghế cho lớp Măng.';
