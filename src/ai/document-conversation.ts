@@ -55,6 +55,22 @@ const meeting={
   room:/phòng\s+(?:họp\s+)?[A-Z0-9][\w-]*(?![\p{L}\d])/giu
 };
 
+// The model suggests an action. Only bind a clock when the same clause
+// contains both spans, without an intervening clock or a choice of times.
+function clockClause(turn:string,clock:string){
+  const parts=turn.split(/[,;.!?\n]|\s+(?:và|rồi|sau đó)\s+/iu).filter(part=>{
+    const clocks=part.match(meeting.time);
+    return clocks?.length===1 && clocks[0]===clock;
+  });
+  if(parts.length===1)return parts[0].trim();
+}
+function clockEvent(turn:string,clock:string,event?:string){
+  if(!event || /\?|(?:^|\s)(?:hay|hoặc|đổi sang|chuyển sang|sửa thành)\s/iu.test(turn))return;
+  const part=clockClause(turn,clock);
+  if(!part || !(' '+part.replace(/[:()]/gu,' ').toLowerCase()+' ').includes(' '+event.toLowerCase()+' '))return;
+  return event.normalize('NFC').toLowerCase();
+}
+
 function roomEdit(turn:string,previous:string|undefined){
   const prefix=previous?.match(/^phòng (?:họp )?/iu)?.[0];
   const match=/^(?:đổi|chuyển|sửa)(?: địa điểm| phòng)? (?:sang|thành|qua) ([a-z\d][\w-]{0,12})(?![\p{L}\d])(?: nhé)?(?:, (?:giờ|ngày) (?:vẫn )?(?:như cũ|giữ nguyên))?[.!]?$/iu.exec(turn);
@@ -108,6 +124,10 @@ function conversation(context:Context,confirm=false) {
     return Object.hasOwn(labels,key)?labels[key as Field]:key;
   }
   const values=new Map<string,string[]>();
+  const events=new Map<string,string>();
+  const canGroup=!patterns.time && !template && context.annotations?.length
+    && documentPlan(context,{},true,false).mode==='flexible';
+  let pendingEdit:{clock:string;action?:string}|undefined;
   const missing=new Set<string>();
   function remember(key:string,quote:string){
     const items=values.get(key)??[];
@@ -126,8 +146,30 @@ function conversation(context:Context,confirm=false) {
       continue;
     }
     if(pending)return invalid;
-    messages?.push(turn);
     const normalized=turn.normalize('NFC').toLowerCase();
+    if(messages && events.size>1){
+      const edit=/^(?:đổi|sửa|chuyển)(?: (?:giờ )?(.+?))? (?:sang|thành) (.+?)(?: nhé)?[.!]?$/u.exec(normalized);
+      const answer=normalized.replace(/^giờ |[.!]$/gu,'');
+      const clarified=pendingEdit?.action && !validTime.test(answer)?pendingEdit.clock+' '+answer:answer;
+      const clock=edit?.[2]??(pendingEdit?.action?clarified:pendingEdit?.clock);
+      const action=edit?edit[1]:pendingEdit?.action??answer;
+      if(clock && validTime.test(clock) && (edit || action && events.has(action))){
+        const slot=action && events.get(action);
+        const old=slot && values.get(slot)?.[0];
+        const clocks=messages.join('\n').match(meeting.time)??[];
+        if(!slot || !old || (daypart.test(old)&&!daypart.test(clock))){
+          pendingEdit={clock,action:old?action:undefined};
+          continue;
+        }
+        // Never replace both occurrences of a shared clock in the drafting copy.
+        messages=clocks.filter(t=>t===old).length===1?
+          messages.map(s=>s.replace(meeting.time,t=>t===old?clock:t)):undefined;
+        values.set(slot,[clock]);
+        pendingEdit=undefined;
+        continue;
+      }
+    }
+    messages?.push(turn);
     // A retraction can arrive without a replacement or even a model annotation.
     if(normalized.includes('không phải'))for(const [key,items] of values){
       if(Object.hasOwn(patterns,key)||items.length!==1||!explicitlyRejected(normalized,items[0]))continue;
@@ -163,7 +205,13 @@ function conversation(context:Context,confirm=false) {
         }
       }
     }
-    for(const {key:raw,quote} of context.annotations?.find(a=>a.index===index)?.facts??[]){
+    const analysis=context.annotations?.find(a=>a.index===index);
+    const previous=values.get('time')?.[0];
+    if(canGroup && previous && !events.size && analysis?.previousEvent && messages){
+      const prior=clockEvent(messages.slice(0,-1).join('\n'),previous,analysis.previousEvent);
+      if(prior)events.set(prior,'time');
+    }
+    for(const {key:raw,quote,event} of analysis?.facts??[]){
       const name=raw.normalize('NFC').toLowerCase();
       const key=(Object.keys(patterns) as Field[]).find(k=>k===name||labels[k]===name||
         (template && 'fields' in template && k in template.fields &&
@@ -205,7 +253,12 @@ function conversation(context:Context,confirm=false) {
         }
         const clocks=turn.match(meeting.time);
         const full=clocks?.length===1 && clocks[0].replace(daypart,'')===clock ? clocks[0] : clock;
-        remember('time',full);
+        const hint=event??/^(?:giờ|thời gian) (.+)$/u.exec(name)?.[1];
+        const action=canGroup?clockEvent(turn,full,hint):undefined;
+        if(action && !events.has(action) && (!values.has('time') || events.size>0)){
+          events.set(action,events.size?'Giờ '+action:'time');
+        }
+        remember((action && events.get(action)) || 'time',full);
         if(day)remember('date',day[1]);
       }else remember(key,quote);
     }
@@ -218,12 +271,18 @@ function conversation(context:Context,confirm=false) {
       }
     }
   }
-  const details=Object.fromEntries([...values].filter(([,v])=>v.length===1).map(([k,v])=>[k,v[0]]));
+  const known=[...values].filter(([,v])=>v.length===1);
   const pending=conflict();
-  const plan=documentPlan(context,details,!!pending||missing.size>0,confirm);
+  const plan=documentPlan(context,Object.fromEntries(known.map(([k,v])=>[k,v[0]])),
+    !!pending||missing.size>0||!!pendingEdit,confirm);
+  const firstEvent=events.keys().next().value;
+  const details=Object.fromEntries(known.map(([k,v])=>[k==='time'&&events.size>1?'Giờ '+firstEvent:k,v[0]]));
   if(plan.leaveDay && !Object.values(details).includes(plan.leaveDay))details['ngày nghỉ']??=plan.leaveDay;
   const state={status:'recognized' as const,context,title,details,plan};
-  if(confirm && (pending||missing.size||plan.missing.length))return invalid;
+  if(confirm && (pending||missing.size||plan.missing.length||pendingEdit))return invalid;
+  if(pendingEdit)return {...state,next:'clarify',question:pendingEdit.action?
+    'Bạn muốn '+pendingEdit.action+' lúc '+pendingEdit.clock+' buổi nào?':
+    'Bạn muốn đổi giờ '+[...events.keys()].join(' hay ')+' sang '+pendingEdit.clock+'?'};
   if(pending)return {...state,next:'choose',options:pending[1],question:'Bạn muốn dùng '+label(pending[0])+' nào?'};
   if(plan.missing.includes('chỗ trống trong yêu cầu gốc'))
     return {...state,next:'clarify',question:'Bạn sửa chỗ trống trong yêu cầu gốc rồi gửi lại nhé.'};
@@ -254,9 +313,13 @@ export async function continueConversation(body:unknown,provider?:AiProvider){
       if(current.status!=='recognized'||current.next==='choose')return invalid;
       const initial=!Object.keys(current.details).length && context.annotations?.[0]?.index===0 ?
         String(context.turns[0]):undefined;
-      const update=await interpretReply(provider,context.title,current.details,message,current.plan.missing,initial);
+      const previousClock=current.plan.mode==='flexible' && current.details.time && message.match(meeting.time) &&
+        !context.annotations?.some(a=>a.facts.some(f=>f.event))?
+        clockClause(context.turns.filter(t=>typeof t==='string').join('\n'),current.details.time):undefined;
+      const update=await interpretReply(provider,context.title,current.details,message,current.plan.missing,initial,previousClock);
       if(!update)return {status:'new_request' as const,request:message};
-      (context.annotations??=[]).push({index:context.turns.length,facts:update.facts,...(update.plan?{plan:update.plan}:{})});
+      (context.annotations??=[]).push({index:context.turns.length,facts:update.facts,...(update.plan?{plan:update.plan}:{}),
+        ...(update.previousEvent?{previousEvent:update.previousEvent}:{})});
     }
     context.turns.push(message);
   }else if('pick' in result.data)context.turns.push({pick:result.data.pick});
