@@ -16,6 +16,32 @@ async function client(t,provider){
   };
 }
 const path='documents/drafts';
+test('an editorial clarification with no new scalar facts changes the confirmed draft input',async t=>{
+  const prompt='Nhắn chị An hẹn lấy tranh lúc 9 giờ sáng.';
+  const message='Viết rõ tôi tới lấy tranh từ chị ấy.';
+  const inputs=[];
+  const post=await client(t,{generate:async({input})=>{
+    inputs.push(JSON.parse(input));
+    return JSON.stringify([
+      {type:'document',title:'Lời nhắn',quotes:[],facts:[{key:'người nhận',quote:'chị An'},{key:'time',quote:'9 giờ sáng'}]},
+      {type:'update',facts:[]},
+      {paragraphs:['Chị An ơi, tôi tới lấy tranh từ chị lúc 9 giờ sáng.']},
+      {equivalent:true,issues:[],evidence:[[0,1]]}
+    ][inputs.length-1]);
+  }});
+  const first=await post({prompt});
+  const old=await post({context:first.context,confirm:true});
+  const next=await post({context:first.context,message});
+  assert.equal(next.next,'confirm');
+  assert.deepEqual(next.details,first.details);
+  const {context}=next;
+  assert.equal((await post({context,request_digest:old.request_digest},path)).code,422);
+  const {request_digest}=await post({context,confirm:true});
+  assert.equal((await post({context,request_digest},path)).status,'review_required');
+  assert.deepEqual(inputs[2].messages,[prompt,message]);
+  assert.deepEqual(inputs[3].sources,[prompt,message]);
+});
+
 test('a reviewer cannot replace a stated writer with the addressee, or force an introduction',async t=>{
   const context={title:'Lời nhắn',turns:['Tôi là Mai Hà. Nhắn cô An tôi sẽ gửi bản in.']};
   let line='Cô An ơi, tôi là An. Tôi sẽ gửi bản in.';
