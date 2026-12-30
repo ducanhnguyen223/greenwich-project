@@ -175,6 +175,26 @@ test('review belongs to one exact version; restore cannot resurrect it, even for
   assert.equal((await act(other,'review',{},other.access)).code,200);
 });
 
+test('a rejected regeneration preserves the pending correction and returns only a safe hint',async t=>{
+  const {first,act,post}=await session(t,{generate:async request=>{
+    const data=JSON.parse(request.input);
+    if(data.sources?.length===3)return JSON.stringify({equivalent:false,issues:['roles'],evidence:[]});
+    return simulated.generate(request);
+  }});
+  const pending=await act(first,'change');
+  const regenerate=async turns=>{
+    const next={...context,turns};
+    const {request_digest}=await post('intake',{context:next,confirm:true});
+    return act(pending,'regenerate',{context:next,request_digest});
+  };
+  const turns=[...context.turns,'Nhắn bạn đọc.'];
+  assert.deepEqual(await regenerate(turns),{code:422,status:'semantic_mismatch',reason:'roles'});
+  assert.equal((await act(pending,'review')).code,409);
+  const corrected=await regenerate([...turns,'Thông báo dành cho bạn đọc.']);
+  assert.equal(corrected.ref.version,2);
+  assert.equal(corrected.canExport,false);
+});
+
 test('rewrite a single paragraph, reject semantic drift and discard delayed AI replies',async t=>{
   let accept=true,slow=false;
   const waiting=Promise.withResolvers(),resume=Promise.withResolvers();

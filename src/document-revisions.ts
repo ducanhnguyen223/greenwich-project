@@ -111,6 +111,7 @@ export function documentRevisions(provider?:AiProvider,archive?:ReturnType<typeo
         draft=old;
       }else if(cmd.action==='regenerate'){
         const result=await flexibleDraft({context:cmd.context,request_digest:cmd.request_digest},provider,s.anchor);
+        if(result.status==='semantic_mismatch'||result.status==='reconcile_changes')return {code:422,...result};
         if(result.status!=='review_required'||result.draft.title!==current.draft.title)return rejected;
         draft=result.draft;
         details=result.details;

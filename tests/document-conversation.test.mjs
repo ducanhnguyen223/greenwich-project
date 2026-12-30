@@ -1,10 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {intake} from '../src/ai/intake.ts';
+import {continueConversation} from '../src/ai/document-conversation.ts';
 
 const rent='Tôi cần hợp đồng thuê nhà 12 tháng, tiền thuê 5 triệu, đặt cọc 2 tháng.';
 const meeting='Thông báo họp nhóm lúc 9 giờ ngày 12/01/2027 tại phòng A.';
 const say=(state,message)=>intake({context:state.context,message});
+
+test('an action by the same speaker is not a replacement name, even under a repeated label',async()=>{
+  const prompt='Tôi là Hải Vân. Nhắn cô Trà về tập bản thảo.';
+  const key='người gửi';
+  const first=await intake({prompt},{generate:async()=>JSON.stringify({type:'document',title:'Lời nhắn',
+    quotes:[],facts:[{key,quote:'Hải Vân'}]})});
+  const reply=quote=>intake({context:first.context,message:quote+'.'},
+    {generate:async()=>JSON.stringify({type:'update',facts:[{key,quote}]})});
+  const role='Tôi là người tới lấy bản thảo';
+  const state=await reply(role);
+  assert.equal(state.next,'confirm');
+  assert.equal(state.details[key],'Hải Vân');
+  const confirmed=await continueConversation({context:state.context,confirm:true});
+  assert.deepEqual(confirmed.messages,[prompt,role+'.']);
+  for(const other of ['Bảo An','Tôi là người đại diện của Bảo An','Em là người lấy bản thảo'])
+    assert.equal((await reply(other)).next,'choose');
+});
 
 test('provider title and quotes do not erase the rest of a long message on follow-up',async()=>{
   const prompt=meeting+' Nội dung: '+Array.from({length:70},(_,i)=>'Nhiệm vụ '+i).join(', ')+'. Không nêu tên chủ trì.';
@@ -21,6 +39,19 @@ test('provider title and quotes do not erase the rest of a long message on follo
   assert.equal(next.next,'confirm');
   assert.equal(next.context.turns[0],prompt);
   assert.equal(next.details.room,'phòng A');
+});
+
+test('explaining the addressee’s role does not ask the user to choose between two mentions of them',async()=>{
+  const prompt='Nhắn cô Hoa hẹn lấy đàn.';
+  const key='người nhận';
+  const first=await intake({prompt},{generate:async()=>JSON.stringify({type:'document',title:'Lời nhắn',
+    quotes:[],facts:[{key,quote:'cô Hoa'}]})});
+  const reply=quote=>intake({context:first.context,message:quote+'.'},
+    {generate:async()=>JSON.stringify({type:'update',facts:[{key,quote}]})});
+  const state=await reply('Cô Hoa là người giao');
+  assert.equal(state.next,'confirm');
+  assert.equal(state.details[key],'cô Hoa');
+  assert.equal((await reply('Cô Hoa Mai là người giao')).next,'choose');
 });
 
 test('validate dates and time, ignore notice periods and keep explicit negation',async()=>{
