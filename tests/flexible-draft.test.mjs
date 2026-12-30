@@ -293,11 +293,29 @@ test('model cannot discard the subject or return a one-line echo as a letter',as
   const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs}),p=>p[1]?.includes('triển lãm')===true));
   const {request_digest}=await post({context,confirm:true});
   const write=()=>post({context,request_digest},path);
-  assert.equal((await write()).code,502);
+  const invalid=await write();
+  assert.equal(invalid.code,502);
+  assert.equal(invalid.errors[0].code,'draft_structure');
+  assert.doesNotMatch(JSON.stringify(invalid),/Trúc|triển lãm/);
   paragraphs=['Kính gửi nhóm Trúc,','Xin cảm ơn.','Trân trọng.'];
   assert.equal((await write()).status,'semantic_mismatch');
   paragraphs[1]='Xin cảm ơn nhóm Trúc đã hỗ trợ triển lãm.';
   assert.equal((await write()).code,200);
+});
+
+test('tell malformed prose from ungrounded numbers and an unreadable review without exposing content',async t=>{
+  const context={title:'Lời mời',turns:['Mời nhóm Vải tới lúc 15 giờ.']};
+  let reply;
+  const post=await client(t,{generate:async({input})=>JSON.parse(input).sources?'private review':reply});
+  const {request_digest}=await post({context,confirm:true});
+  for(const [body,code] of [[null,'draft_format'],['Mời nhóm Vải tới lúc 12 giờ.','draft_markers'],
+    ['Mời nhóm Vải tới lúc 15 giờ.','review_format']]){
+    reply=body?JSON.stringify({paragraphs:[body]}):'private provider text';
+    const result=await post({context,request_digest},path);
+    assert.equal(result.code,502);
+    assert.equal(result.errors[0].code,code);
+    assert.doesNotMatch(JSON.stringify(result),/private|Vải/);
+  }
 });
 test('apply a resolved meeting correction without copying superseded evidence to the draft',async t=>{
   const post=await client(t);

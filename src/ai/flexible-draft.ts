@@ -30,13 +30,15 @@ const system='Soạn bản nháp tiếng Việt ngắn gọn và tự nhiên. Ch
   'bằng cách giữ “hẹn” liền với hành động, không chèn tên hay đại từ vào giữa. '+
   'Tách lời gọi người nhận bằng dấu phẩy (có thể dùng “ơi,” trong tin nhắn thân mật), không biến người nhận thành chủ thể hẹn. '+
   'Không chép chỉ dẫn soạn thảo. Không dùng Markdown. Chỉ viết các ý đã có; bỏ mục chưa có dữ liệu. '+
-  'Không tự đánh giá, suy đoán tác động hoặc mời gọi ngoài yêu cầu. Nếu chỉ có một ý, viết đúng một đoạn nội dung, '+
+  'Không tự đánh giá, suy đoán tác động hoặc mời gọi ngoài yêu cầu. Nếu chỉ có một ý, viết đúng một đoạn thân bài, '+
   'không cần diễn giải thêm. Giữ nguyên dạng viết của mọi con số và ngày tháng. '+
   'Không thêm lời chào hoặc kết thư cho văn bản không phải thư. Không ghi lại tiêu đề, kể cả tiêu đề kèm tên riêng. '+
-  'Riêng thư có người nhận: tách lời gửi, thân thư và lời kết thành các chuỗi riêng trong paragraphs, '+
+  'Mọi thư đều có thân thư và lời kết thành hai chuỗi riêng trong paragraphs, kể cả thư ngắn. '+
+  'Nếu người dùng không nêu người nhận, viết thẳng nội dung, bỏ dòng gửi, không tự thêm người nhận chung chung. '+
+  'Thư có người nhận: tách lời gửi, thân thư và lời kết thành các chuỗi riêng trong paragraphs, '+
   'không ghép bằng xuống dòng. Sau “Kính gửi” chép đúng cụm người nhận, không thêm danh xưng. '+
   'Lời kết là lời chào ngắn như “Trân trọng.”, không tự thêm lời chúc, lặp lời cảm ơn hay dữ kiện mới. '+
-  'Nếu chưa nêu rõ ai viết thư, bắt đầu thân thư trực tiếp bằng “Xin” rồi nêu ý chính, không xưng tên. '+
+  'Nếu chưa nêu rõ ai viết thư, nêu ý chính ngay, không xưng tên. '+
   'Không suy ra người gửi từ đối tượng được giúp đỡ, không ký thay ai.';
 
 const markers=(s:string)=>s.toLowerCase().match(/\d+(?:[.,:/-]\d+)*|không|chưa|chẳng|cấm|phải|nghĩa vụ|cam kết|bắt buộc|bồi thường|căn cứ|theo điều/gu)??[];
@@ -117,7 +119,7 @@ async function checkMeaning(provider:AiProvider,messages:string[],blocks:string[
       if(markers(paragraphs[index].normalize('NFC')).some(m=>!cited.has(m)))return mismatch('evidence');
     }
     return;
-  }catch{throw new ProviderError('invalid_response');}
+  }catch{throw new ProviderError('review_format');}
 }
 function checked(raw:string,source:string,title:string) {
   try{
@@ -126,11 +128,11 @@ function checked(raw:string,source:string,title:string) {
     checkMembers(raw,1);
     const body=paragraphs.join('\n').normalize('NFC');
     if(/^thư /iu.test(title) && (paragraphs.length<2 ||
-       (/gửi /iu.test(source) && paragraphs.length<3)))throw new Error();
+       (/gửi /iu.test(source) && paragraphs.length<3)))throw new ProviderError('draft_structure');
     const recipient=/^(?:kính )?gửi\s+(.+?)[,:.!]*$/iu.exec(paragraphs[0].normalize('NFC'))?.[1];
-    if(recipient && !source.toLowerCase().includes(recipient.toLowerCase()))throw new Error();
+    if(recipient && !source.toLowerCase().includes(recipient.toLowerCase()))throw new ProviderError('draft_recipient');
     if(body.length>8000 || /[\[\]{}<>]|_{3,}|\.{3}/u.test(body))throw new Error();
-    if(JSON.stringify(markers(body))!==JSON.stringify(markers(source)))throw new Error();
+    if(JSON.stringify(markers(body))!==JSON.stringify(markers(source)))throw new ProviderError('draft_markers');
     const tokens=(s:string)=>s.toLowerCase().match(/[\p{L}\p{M}\d]+/gu)??[];
     const lines=body.split(/[.!?;]+(?=\s|$)|\n/u).map(s=>tokens(s).join(' ')).filter(Boolean);
     if(!lines.length||new Set(lines).size!==lines.length)throw new Error();
@@ -140,7 +142,10 @@ function checked(raw:string,source:string,title:string) {
     const actual=unlabel(body);
     if(original.join(' ')!==actual.join(' ') && original.sort().join(' ')===actual.sort().join(' '))throw new Error();
     return paragraphs;
-  }catch{throw new ProviderError('invalid_response');}
+  }catch(error){
+    if(error instanceof ProviderError)throw error;
+    throw new ProviderError('draft_format');
+  }
 }
 
 async function confirmed(value:unknown) {
