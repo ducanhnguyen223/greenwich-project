@@ -35,7 +35,7 @@ async function session(t,provider,archive,convertPdf){
   return {first,act,post,write,download};
 }
 
-const simulated={generate:async({input})=>JSON.stringify(JSON.parse(input).paragraphs?
+const simulated={generate:async({input})=>JSON.stringify(JSON.parse(input).sentences?{merge:null}:JSON.parse(input).paragraphs?
   {equivalent:true,issues:[],evidence:[[0],[1]]}:
   {paragraphs:['Thông báo: Thư viện Mây mở lúc 8 giờ.','Đóng cửa lúc 17 giờ.']})};
 
@@ -195,12 +195,23 @@ test('a rejected regeneration preserves the pending correction and returns only 
   assert.equal(corrected.canExport,false);
 });
 
+test('an unsolicited merge cannot rewrite a manual edit or create a version',async t=>{
+  let calls=0;
+  const {first,act}=await session(t,{generate:async request=>++calls<=3?simulated.generate(request):
+    JSON.stringify({equivalent:false,issues:['duplicate'],evidence:[],merge:[0,'Mở từ 8 giờ đến 17 giờ.']})});
+  const fields={index:1,text:'Thư viện đóng cửa lúc 17 giờ.',context};
+  assert.equal((await act(first,'edit',fields)).code,502);
+  assert.equal(calls,4);
+  assert.equal((await act(first,'change')).ref.version,1);
+});
+
 test('rewrite a single paragraph, reject semantic drift and discard delayed AI replies',async t=>{
   let accept=true,slow=false;
   const waiting=Promise.withResolvers(),resume=Promise.withResolvers();
   const instruction='Viết trang trọng hơn';
   const provider={generate:async({input})=>{
     const data=JSON.parse(input);
+    if(data.sentences)return '{"merge":null}';
     if(data.paragraphs)return JSON.stringify({equivalent:accept,issues:[],evidence:[[0],[1]]});
     if(!data.instruction)return JSON.stringify({paragraphs:['Thư viện Mây mở lúc 8 giờ.','Đóng cửa lúc 17 giờ.']});
     assert.deepEqual(data,{text:'Đóng cửa lúc 17 giờ.',instruction});

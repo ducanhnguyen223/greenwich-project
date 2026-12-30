@@ -153,8 +153,9 @@ export function createApp({convertPdf=convertDocxToPdf,reviewStore=createHandove
         return fail(res,503,'preview_limit','Phiên thử đã hết lượt AI. Hãy sao chép nội dung trước khi mở phiên mới.');
       if (error.code === 'timeout')
         return fail(res, 504, 'provider_timeout', 'AI phản hồi quá chậm. Bạn có thể thử lại sau.');
-      if(['draft_format','draft_structure','draft_recipient','draft_markers','review_format'].includes(error.code))
-        return fail(res,502,error.code,'Bản nháp chưa qua bước kiểm tra. Dữ kiện gốc vẫn được giữ.');
+      if(error.code==='invalid_response' && error.reason &&
+         ['draft_format','draft_structure','draft_recipient','draft_markers','review_format'].includes(error.reason))
+        return fail(res,502,error.reason,'Bản nháp chưa qua bước kiểm tra. Dữ kiện gốc vẫn được giữ.');
       if (error.code === 'invalid_response')
         return fail(res, 502, 'provider_invalid_response', 'Không thể dùng kết quả từ AI. Hãy diễn đạt lại hoặc nhập từng trường.');
       return fail(res, 503, 'provider_unavailable', 'Hiện không thể dùng AI. Bạn có thể nhập từng trường hoặc thử lại sau.');
