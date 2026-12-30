@@ -16,6 +16,51 @@ async function client(t,provider){
   };
 }
 const path='documents/drafts';
+test('repair instructions echoed to the reader once and review the new draft against the original turns',async t=>{
+  const turns=['Nhắn tổ Tràm nộp ảnh lúc 8 giờ.','Nhớ thông báo cả việc lấy ảnh lúc 16 giờ. Không mang khung.'];
+  const context={title:'Lời nhắn',turns};
+  const direct=['Tổ Tràm nộp ảnh lúc 8 giờ và lấy ảnh lúc 16 giờ. Không mang khung.'];
+  const refused={equivalent:false,issues:['voice'],evidence:[]};
+  let replacement=direct,first=refused,review={equivalent:true,issues:[],evidence:[[0,1],[2]]};
+  const calls=[];
+  const post=await client(t,{generate:async({input})=>{
+    calls.push(JSON.parse(input));
+    return JSON.stringify([{paragraphs:turns},{merge:null},first,{paragraphs:replacement},review][calls.length-1]);
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>{calls.length=0;return post({context,request_digest},path);};
+  const result=await write();
+  assert.equal(result.draft?.blocks[0].text,direct[0]);
+  assert.equal(result.status,'review_required');
+  assert.deepEqual(calls[3].messages,turns);
+  assert.deepEqual(calls[4].sources,calls[2].sources);
+  assert.equal(calls.length,5);
+  replacement=['Lời nhắn: '+direct[0]];
+  assert.equal((await write()).draft?.blocks[0].text,direct[0]);
+  replacement=direct;
+  review=refused;
+  assert.deepEqual(await write(),{code:422,status:'semantic_mismatch',reason:'voice'});
+  assert.equal(calls.length,5);
+  for(const bad of [turns,[direct[0].replace('16','18')],[direct[0].replace('Không ','')],[direct[0].replace('Tràm','Sen')]]){
+    replacement=bad;
+    assert.equal((await write()).status,'semantic_mismatch');
+    assert.equal(calls.length,4);
+  }
+  for(const issue of [{issues:['voice','roles']},{equivalent:true},{evidence:[[0]]}]){
+    first={...refused,...issue};
+    assert.deepEqual(await write(),{code:422,status:'semantic_mismatch'});
+    assert.equal(calls.length,3);
+  }
+});
+
+test('a request for the reader to relay news is real content',async t=>{
+  const context={title:'Lời nhắn',turns:['Nhắn chị Hà báo cho đội Đá biết sân đã khô.']};
+  const text='Chị Hà ơi, nhớ thông báo cho đội Đá biết sân đã khô.';
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[text]}),()=>true));
+  const {request_digest}=await post({context,confirm:true});
+  assert.equal((await post({context,request_digest},path)).draft?.blocks[0].text,text);
+});
+
 test('locate rejected words across turns without disclosing or trusting the review',async t=>{
   const context={title:'Thông báo',turns:['Thông báo tìm ví tại sảnh.','Ai thấy xin gửi ở quầy lễ tân.']};
   const line='Ai thấy ví tại sảnh xin gửi ở quầy lễ tân để nhận quà.';
