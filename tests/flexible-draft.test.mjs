@@ -16,6 +16,56 @@ async function client(t,provider){
   };
 }
 const path='documents/drafts';
+test('a reviewer cannot replace a stated writer with the addressee, or force an introduction',async t=>{
+  const context={title:'Lời nhắn',turns:['Tôi là Mai Hà. Nhắn cô An tôi sẽ gửi bản in.']};
+  let line='Cô An ơi, tôi là An. Tôi sẽ gửi bản in.';
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[line]}),()=>true));
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  assert.deepEqual(await write(),{code:422,status:'semantic_mismatch',reason:'speaker'});
+  line='Em là Mai Hà. Tôi sẽ gửi bản in.';
+  assert.deepEqual(await write(),{code:422,status:'semantic_mismatch',reason:'speaker'});
+  line='Cô An ơi, tôi sẽ gửi bản in.';
+  assert.equal((await write()).status,'review_required');
+  line='Tôi tên là Mai Hà. Tôi sẽ gửi bản in cho cô An.'.normalize('NFD');
+  assert.equal((await write()).status,'review_required');
+});
+
+test('a requested typed sign-off must be the final line, not just a name in the body',async t=>{
+  const prompt='Tôi là Mai Hà. Viết thư cảm ơn gửi nhóm Sen vì đã góp sách. Ký tên Mai Hà.';
+  const lines=['Kính gửi nhóm Sen,','Tôi là Mai Hà. Cảm ơn nhóm đã góp sách.','Trân trọng.'];
+  const post=await client(t,{generate:async({input})=>{
+    const data=JSON.parse(input);
+    if(data.paragraphs)return JSON.stringify({equivalent:true,issues:[],evidence:data.paragraphs.map(()=>[0])});
+    if(data.messages)return JSON.stringify({paragraphs:lines});
+    return JSON.stringify({type:'document',title:'Thư cảm ơn',quotes:[],facts:[{key:'tên cuối văn bản',quote:'Mai Hà'}]});
+  }});
+  const {context}=await post({prompt});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  assert.deepEqual(await write(),{code:422,status:'semantic_mismatch',reason:'signature'});
+  lines.push('Nhóm Sen');
+  assert.equal((await write()).reason,'signature');
+  lines[3]='Mai Hà';
+  assert.equal((await write()).status,'review_required');
+});
+
+test('provide a safe reason without echoing reviewer text or the rejected draft',async t=>{
+  const context={title:'Thông báo',turns:['Thông báo: Đổi địa điểm sang sân Mai.']};
+  const post=await client(t,{generate:async({input})=>JSON.stringify(JSON.parse(input).paragraphs?
+    {equivalent:false,issues:['roles','untrusted feedback'],evidence:[]}:{paragraphs:['Nhóm Mây đến sân Mai.']})});
+  const {request_digest}=await post({context,confirm:true});
+  assert.deepEqual(await post({context,request_digest},path),{code:422,status:'semantic_mismatch',reason:'roles'});
+});
+
+test('a reviewer flag alone cannot ask for an unrequested sign-off',async t=>{
+  const context={title:'Lời nhắn',turns:['Tôi là Xuân. Giới thiệu tôi ở đầu tin rồi nhắn cô Lan tôi sẽ tới.']};
+  const post=await client(t,{generate:async({input})=>JSON.stringify(JSON.parse(input).paragraphs?
+    {equivalent:false,issues:['signature'],evidence:[]}:{paragraphs:['Tôi là Xuân. Tôi sẽ tới.']})});
+  const {request_digest}=await post({context,confirm:true});
+  assert.deepEqual(await post({context,request_digest},path),{code:422,status:'semantic_mismatch',reason:'speaker'});
+});
+
 test('keep the stated self-introduction even if the reviewer accepts a different pronoun',async t=>{
   const context={title:'Đơn xin nghỉ phép',turns:['Tôi là Mai Hà, xin nghỉ ngày 23/06/2027.']};
   let pronoun='Em';
@@ -159,9 +209,10 @@ test('natural paraphrases need a second check grounded in each source paragraph'
   assert.equal(result.draft?.blocks[0].text,paragraphs[0]);
   assert.equal(result.status,'review_required');
   assert.equal(calls,2);
-  for(const bad of [{equivalent:false},{issues:['duplicate']}]){
+  for(const bad of [{equivalent:false},{issues:['private reviewer text']},{issues:['duplicate']}]){
     review=JSON.stringify({...good,...bad});
-    assert.deepEqual(await write(),{code:422,status:'semantic_mismatch'});
+    assert.deepEqual(await write(),{code:422,status:'semantic_mismatch',
+      ...(bad.issues?.[0]==='duplicate'?{reason:'duplicate'}:{})});
   }
   for(const bad of [{evidence:['Bịa thông tin']},{evidence:[[1]]},{evidence:[[-1]]},{evidence:[[0,0]]},
     {evidence:[]},{evidence:[[0],[0]]},{approved:true}]){

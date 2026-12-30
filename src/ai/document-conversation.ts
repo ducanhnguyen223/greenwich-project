@@ -2,7 +2,7 @@ import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {z} from 'zod';
 import {conversationDate,handoverDateSchema} from '../handover-date.ts';
 import {conversationText, handoverTextSchema as text} from '../handover-text.ts';
-import {annotation,interpretReply,localIntent,softwareRequest} from './document-intent.ts';
+import {annotation,interpretReply,introduction,localIntent,softwareRequest} from './document-intent.ts';
 import type {AiProvider} from './provider.ts';
 import {documentPlan} from './document-plan.ts';
 import {selectTemplate} from '../controlled-templates.ts';
@@ -179,6 +179,16 @@ function conversation(context:Context,confirm=false) {
       if(parsed.has(key)&&!timeLabel)continue;
       if(!Object.hasOwn(patterns,key) && turn.split(quote).length===2 && spans.some(span=>span.includes(quote)))continue;
       if(explicitlyRejected(normalized,quote))continue;
+      // A role clarification remains in messages, not a second name in the summary.
+      const previous=values.get(key);
+      if(index && previous?.length===1){
+        const subject=/^([\p{L} -]+?) là người [\p{Ll} ]+[.!]?$/u.exec(quote.normalize('NFC'))?.[1].toLowerCase();
+        const known=previous[0].normalize('NFC').toLowerCase();
+        if(subject && (subject===known || messages?.slice(0,-1).some(line=>{
+          const author=introduction(line);
+          return author?.pronoun===subject && author.name===known;
+        })))continue;
+      }
       if(name==='date'||name==='ngày'){
         if(handoverDateSchema.safeParse(conversationDate(quote)).success||relativeDay.exec(quote)?.index===0)
           remember('date',quote);
