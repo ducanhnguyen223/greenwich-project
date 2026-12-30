@@ -8,6 +8,98 @@ const hour=(event,quote)=>({key:'time',quote,event});
 const notice=facts=>ai({type:'document',title:'Thông báo',quotes:[],facts});
 const update=facts=>ai({type:'update',facts});
 
+test('a genre word inside a follow-up is not a topic switch; a real switch remains isolated',async()=>{
+  const prompt='Nhắn tổ Đào mang mẫu tới xưởng lúc 8 giờ sáng thứ tư.';
+  const message='Nhớ thông báo cả việc nhận lại mẫu lúc 4 giờ chiều cùng ngày.';
+  const a=await intake({prompt},ai({type:'document',title:'Lời nhắn',quotes:[],
+    facts:[hour('mang mẫu','8 giờ sáng thứ tư'),{key:'người nhận',quote:'tổ Đào'}]}));
+  const old=await intake({context:a.context,confirm:true});
+  let calls=0;
+  const classify=response=>({generate:async({input})=>{
+    calls++;
+    assert.doesNotMatch(input,/tổ Đào|tới xưởng|8 giờ sáng/);
+    return JSON.stringify(response);
+  }});
+  const b=await intake({context:a.context,message},classify({type:'update',facts:[
+    hour('nhận lại mẫu','lúc 4 giờ chiều cùng ngày'),{key:'date',quote:'cùng ngày'}]}));
+  assert.equal(b.next,'confirm');
+  assert.equal(b.title,a.title);
+  assert.deepEqual(b.details,{'Giờ mang mẫu':'8 giờ sáng',date:'thứ tư','người nhận':'tổ Đào','Giờ nhận lại mẫu':'4 giờ chiều'});
+  const {context}=b;
+  assert.deepEqual(context.turns,[prompt,message]);
+  assert.equal((await flexibleDraft({context,request_digest:old.request_digest})).status,'needs_confirmation');
+  const other='Còn thông báo tuyển người thì sao?';
+  assert.deepEqual(await intake({context:a.context,message:other},classify({type:'new_request'})),
+    {status:'new_request',request:other});
+  assert.equal(calls,2);
+  for(const next of ['Soạn thông báo mới cho lớp.', 'Đổi ý, viết thư khác.', 'Viết hợp đồng thuê nhà.']){
+    assert.deepEqual(await intake({context:a.context,message:next},classify({type:'update',facts:[]})),
+      {status:'new_request',request:next});
+  }
+  assert.equal(calls,2);
+});
+
+test('show literal clock mentions missing from the model summary without inventing events',async()=>{
+  const prompt='Nhắn đội Trà đón khách lúc 7 giờ và khai mạc lúc 8 giờ. Hoạt động kéo dài 2 giờ.';
+  for(const facts of [[],[hour('đón khách','7 giờ')]]){
+    const a=await intake({prompt},notice(facts));
+    assert.equal(a.next,'confirm');
+    const summary=Object.values(a.details).join(' ');
+    assert.match(summary,/7 giờ/);
+    assert.match(summary,/8 giờ/);
+    assert.doesNotMatch(summary,/2 giờ/);
+    assert.equal(summary.match(/7 giờ/g).length,1);
+    assert.equal(a.details['Giờ khai mạc'],undefined);
+  }
+  const choice=await intake({prompt:'Hẹn gặp lúc 7 giờ hoặc 8 giờ, chưa quyết định.'},notice([]));
+  assert.equal(choice.next,'choose');
+  assert.deepEqual(choice.options,['7 giờ','8 giờ']);
+  assert.equal((await intake({context:choice.context,confirm:true})).status,'invalid_input');
+});
+
+test('choosing between literal clocks only changes the drafting copy, not other facts',async()=>{
+  const prompt='Nhắn cả tổ ghé phòng tranh lúc 7 giờ hoặc lúc 10 giờ thứ ba. Không mang đồ ăn.';
+  const a=await intake({prompt},notice([]));
+  for(const pick of ['7 giờ','10 giờ']){
+    const {context,details}=await intake({context:a.context,pick});
+    assert.equal(details.time,pick);
+    assert.deepEqual(context.turns,[prompt,{pick}]);
+    const {request_digest}=await intake({context,confirm:true});
+    const out=await flexibleDraft({context,request_digest});
+    assert.equal(out.draft?.blocks[0].text,prompt.replace('7 giờ hoặc lúc 10 giờ',pick));
+  }
+});
+
+test('literal summaries do not resurrect explicitly retracted times',async()=>{
+  const a=await intake({prompt:'Nhắn An tới lúc 8 giờ.'},notice([{key:'time',quote:'8 giờ'}]));
+  const b=await intake({context:a.context,message:'Không phải 8 giờ.'},update([]));
+  assert.equal(b.next,'clarify');
+  assert.doesNotMatch(JSON.stringify(b.details),/8 giờ/);
+  const c=await intake({context:b.context,message:'10 giờ.'},update([{key:'time',quote:'10 giờ'}]));
+  assert.deepEqual(c.details,{time:'10 giờ'});
+});
+
+test('a single explicit appointment answers a missing-time prompt but a duration does not',async()=>{
+  const ask=ai({type:'document',title:'Lời nhắn',quotes:[],facts:[],plan:{
+    outline:['Thời gian'],missing:['time'],optional:[],sourceRequired:false,question:'Hẹn lúc mấy giờ?'}});
+  const appointment=await intake({prompt:'Nhắn cả đội tập trung lúc 8 giờ sáng.'},ask);
+  assert.equal(appointment.next,'confirm');
+  assert.deepEqual(appointment.details,{time:'8 giờ sáng'});
+  for(const text of ['Tập trong 2 giờ.','Không tập trung lúc 8 giờ.','Tập trung lúc 26 giờ.']){
+    const absent=await intake({prompt:'Nhắn cả đội: '+text},ask);
+    assert.equal(absent.next,'clarify');
+    assert.equal(absent.details.time,undefined);
+  }
+});
+
+test('a later pair of alternatives cannot silently leave an earlier conflicting time in the draft',async()=>{
+  const a=await intake({prompt:'Nhắn Mai tới lúc 8 giờ.'},notice([{key:'time',quote:'8 giờ'}]));
+  const b=await intake({context:a.context,message:'Có thể tới lúc 8 giờ hoặc 9 giờ.'},update([]));
+  const {context}=await intake({context:b.context,pick:'9 giờ'});
+  const {request_digest}=await intake({context,confirm:true});
+  assert.equal((await flexibleDraft({context,request_digest})).status,'reconcile_changes');
+});
+
 test('distinct actions retain their clocks across turns and reach the confirmed draft together',async()=>{
   const prompt='Nhắn nhóm: treo tranh lúc 8 giờ sáng thứ ba. Không treo bản gốc.';
   const message='Bổ sung: tháo tranh lúc 5 giờ chiều cùng ngày.';

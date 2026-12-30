@@ -71,6 +71,23 @@ function clockEvent(turn:string,clock:string,event?:string){
   return event.normalize('NFC').toLowerCase();
 }
 
+// Recover literal times, not inferred actions. Durations and retracted
+// alternatives are not positive scheduling evidence.
+function clockMentions(line:string){
+  const clocks=[...line.matchAll(meeting.time)];
+  const mentions:string[]=[];
+  for(const [i,m] of clocks.entries()){
+    const prefix=line.slice(0,m.index).split(/[,;.!?\n]/u).at(-1)!;
+    if(!validTime.test(m[0]) || !/(?:^|\s)lúc\s+$/iu.test(prefix) ||
+       /(?:^|\s)(?:không|hủy|hoãn|bỏ|chưa)\s/iu.test(prefix))continue;
+    const next=clocks[i+1];
+    if(next && validTime.test(next[0]) && /^\s+(?:hay|hoặc)\s+(?:lúc\s+)?$/iu.test(line.slice(m.index+m[0].length,next.index)))
+      return {mentions,choice:{options:[m[0],next[0]],start:m.index,end:next.index+next[0].length}};
+    mentions.push(m[0]);
+  }
+  return {mentions};
+}
+
 function roomEdit(turn:string,previous:string|undefined){
   const prefix=previous?.match(/^phòng (?:họp )?/iu)?.[0];
   const match=/^(?:đổi|chuyển|sửa)(?: địa điểm| phòng)? (?:sang|thành|qua) ([a-z\d][\w-]{0,12})(?![\p{L}\d])(?: nhé)?(?:, (?:giờ|ngày) (?:vẫn )?(?:như cũ|giữ nguyên))?[.!]?$/iu.exec(turn);
@@ -83,6 +100,11 @@ function applyEdit(lines:string[],options:string[],pick?:string){
   if(options.length!==2)return;
   const [old,proposed]=options;
   const last=lines.at(-1)??'';
+  if(pick && lines.join('\n').match(meeting.time)?.length===2){
+    const pair=clockMentions(last).choice;
+    if(pair && options.every(t=>pair.options.includes(t)))
+      return [...lines.slice(0,-1),last.slice(0,pair.start)+pick+last.slice(pair.end)];
+  }
   const edit=roomEdit(last,old)??last.replace(/^(?:đổi|chuyển|sửa)(?: sang| thành| lại)?\s+/iu,'');
   if(!edit.startsWith(proposed))return;
   const original=lines.slice(0,-1).join('\n');
@@ -125,6 +147,7 @@ function conversation(context:Context,confirm=false) {
   }
   const values=new Map<string,string[]>();
   const events=new Map<string,string>();
+  const withdrawn=new Set<string>();
   const canGroup=!patterns.time && !template && context.annotations?.length
     && documentPlan(context,{},true,false).mode==='flexible';
   let pendingEdit:{clock:string;action?:string}|undefined;
@@ -147,6 +170,9 @@ function conversation(context:Context,confirm=false) {
     }
     if(pending)return invalid;
     const normalized=turn.normalize('NFC').toLowerCase();
+    if(normalized.includes('không phải'))for(const clock of normalized.match(meeting.time)??[]){
+      if(explicitlyRejected(normalized,clock))withdrawn.add(clock);
+    }
     if(messages && events.size>1){
       const edit=/^(?:đổi|sửa|chuyển)(?: (?:giờ )?(.+?))? (?:sang|thành) (.+?)(?: nhé)?[.!]?$/u.exec(normalized);
       const answer=normalized.replace(/^giờ |[.!]$/gu,'');
@@ -219,7 +245,7 @@ function conversation(context:Context,confirm=false) {
         ?? [...values.keys()].find(k=>k.normalize('NFC').toLowerCase()===name) ?? raw;
       if(!turn.includes(quote))continue;
       const day=relativeDay.exec(quote);
-      const time=day?quote.slice(0,day.index):quote;
+      const time=day?quote.slice(0,day.index):quote.replace(/\s+cùng ngày$/iu,'');
       const clock=time.normalize('NFC').replace(/^(?:lúc|vào)\s+/iu,'');
       // A lone clock with a daypart is unambiguous even under a free-form label.
       const timeLabel=['time','giờ','giờ hẹn','thời gian','giờ họp'].includes(name) ||
@@ -262,6 +288,12 @@ function conversation(context:Context,confirm=false) {
         if(day)remember('date',day[1]);
       }else remember(key,quote);
     }
+    if(canGroup){
+      const {choice,mentions}=clockMentions(turn);
+      if(choice)for(const option of choice.options)remember('time',option);
+      else if(!values.has('time') && mentions.length===1 && turn.match(meeting.time)?.length===1)
+        remember('time',mentions[0]);
+    }
     const change=conflict();
     if(index && messages && change?.[0]==='time' && !template){
       const updated=applyEdit(messages,change[1]);
@@ -277,6 +309,12 @@ function conversation(context:Context,confirm=false) {
     !!pending||missing.size>0||!!pendingEdit,confirm);
   const firstEvent=events.keys().next().value;
   const details=Object.fromEntries(known.map(([k,v])=>[k==='time'&&events.size>1?'Giờ '+firstEvent:k,v[0]]));
+  if(canGroup && messages && !pending && !pendingEdit){
+    const shown=new Set(Object.values(details).flatMap(v=>v.match(meeting.time)??[]));
+    const omitted=messages.flatMap(s=>clockMentions(s).mentions)
+      .filter(t=>!shown.has(t)&&!withdrawn.has(t.normalize('NFC').toLowerCase()));
+    if(omitted.length)details['Mốc giờ trong lời của bạn']=[...new Set(omitted)].join(', ');
+  }
   if(plan.leaveDay && !Object.values(details).includes(plan.leaveDay))details['ngày nghỉ']??=plan.leaveDay;
   const state={status:'recognized' as const,context,title,details,plan};
   if(confirm && (pending||missing.size||plan.missing.length||pendingEdit))return invalid;
@@ -304,7 +342,9 @@ export async function continueConversation(body:unknown,provider?:AiProvider){
   if('message' in result.data){
     const message=result.data.message;
     const topic=localIntent(message);
-    if((topic && topic.title!==localIntent(String(context.turns[0]))?.title) ||
+    const different=topic && topic.title!==localIntent(String(context.turns[0]))?.title;
+    // A genre mentioned in passing is not necessarily a request for another document.
+    if((different && (!provider || selectTemplate(message) || /^(?:viết|soạn|lập)\s/iu.test(message))) ||
        softwareRequest(message) || /bàn giao (?:thiết bị|\d+ chiếc)|(?:chuyển sang|thay vào đó|đổi ý)[,: ]+(?:viết|soạn|lập)/iu.test(message))
       return {status:'new_request' as const,request:message};
     if(context.turns.length>=32||context.turns.reduce((n,t)=>n+(typeof t==='string'?t.length:t.pick.length),message.length)>8000)return invalid;
@@ -316,7 +356,9 @@ export async function continueConversation(body:unknown,provider?:AiProvider){
       const previousClock=current.plan.mode==='flexible' && current.details.time && message.match(meeting.time) &&
         !context.annotations?.some(a=>a.facts.some(f=>f.event))?
         clockClause(context.turns.filter(t=>typeof t==='string').join('\n'),current.details.time):undefined;
-      const update=await interpretReply(provider,context.title,current.details,message,current.plan.missing,initial,previousClock);
+      const update=different?
+        await interpretReply(provider,context.title,{},message,[]):
+        await interpretReply(provider,context.title,current.details,message,current.plan.missing,initial,previousClock);
       if(!update)return {status:'new_request' as const,request:message};
       (context.annotations??=[]).push({index:context.turns.length,facts:update.facts,...(update.plan?{plan:update.plan}:{}),
         ...(update.previousEvent?{previousEvent:update.previousEvent}:{})});
