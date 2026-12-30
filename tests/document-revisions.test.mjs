@@ -205,6 +205,18 @@ test('an unsolicited merge cannot rewrite a manual edit or create a version',asy
   assert.equal((await act(first,'change')).ref.version,1);
 });
 
+test('a reviewer cannot cut a sentence from an author edit',async t=>{
+  let calls=0;
+  const quote='Có quà mang về.';
+  const {first,act}=await session(t,{generate:async request=>++calls<=3?simulated.generate(request):
+    JSON.stringify({equivalent:false,issues:['unsupported'],evidence:[],quote,cut:true})});
+  const result=await act(first,'edit',{index:1,text:'Đóng cửa lúc 17 giờ. '+quote,context});
+  assert.equal(result.code,422);
+  assert.doesNotMatch(JSON.stringify(result),/quà|quote/);
+  assert.equal(calls,4);
+  assert.equal((await act(first,'change')).ref.version,1);
+});
+
 test('rewrite a single paragraph, reject semantic drift and discard delayed AI replies',async t=>{
   let accept=true,slow=false;
   const waiting=Promise.withResolvers(),resume=Promise.withResolvers();
