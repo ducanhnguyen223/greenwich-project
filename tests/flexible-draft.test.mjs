@@ -16,6 +16,124 @@ async function client(t,provider){
   };
 }
 const path='documents/drafts';
+test('locate rejected words across turns without disclosing or trusting the review',async t=>{
+  const context={title:'Thông báo',turns:['Thông báo tìm ví tại sảnh.','Ai thấy xin gửi ở quầy lễ tân.']};
+  const line='Ai thấy ví tại sảnh xin gửi ở quầy lễ tân để nhận quà.';
+  let quote,accept=false;
+  const post=await client(t,{generate:async({input})=>JSON.stringify(JSON.parse(input).messages?
+    {paragraphs:[line]}:{equivalent:accept,issues:accept?[]:['unsupported'],evidence:accept?[[0,1]]:[],quote})});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  for(const [span,overlap] of [['nhận quà','draft_only'],['QUẦY LỄ TÂN'.normalize('NFD'),'source'],
+    ['ý ngoài bản nháp','unlocated'],['thấy ví','draft_only'],['quầy lễ tâ','unlocated']]){
+    quote=span;
+    assert.deepEqual(await write(),{code:422,status:'semantic_mismatch',reason:'unsupported',overlap});
+  }
+  accept=true;
+  assert.equal((await write()).code,502);
+});
+
+test('only cut an isolated unsupported addition once, then check the whole draft again',async t=>{
+  const context={title:'Thông báo',turns:['Thông báo: Buổi đổi cây diễn ra ở sân An lúc 8 giờ.']};
+  const body='Buổi đổi cây diễn ra ở sân An lúc 8 giờ.';
+  const quote='Có quà mang về.';
+  const rejection={equivalent:false,issues:['unsupported'],evidence:[],quote,cut:true};
+  const calls=[];
+  let first=rejection,second={equivalent:true,issues:[],evidence:[[0]]},extra=quote;
+  const post=await client(t,{generate:async({input})=>{
+    const data=JSON.parse(input);
+    calls.push(data);
+    return JSON.stringify(data.messages?{paragraphs:[body+' '+extra]}:calls.length===2?first:second);
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>{calls.length=0;return post({context,request_digest},path);};
+  assert.equal((await write()).draft?.blocks[0].text,body);
+  assert.equal(calls.length,3);
+  assert.deepEqual(calls[2],{sources:context.turns,paragraphs:[body]});
+  second={...rejection,quote:'sân An'};
+  assert.deepEqual(await write(),{code:422,status:'semantic_mismatch',reason:'unsupported',overlap:'source'});
+  assert.equal(calls.length,3);
+  for(const span of ['Gặp nhau ở sân An.', 'Nếu có người đăng ký.', 'quà', 'sân An']){
+    first={...rejection,quote:span};
+    extra=span.endsWith('.')?span:quote;
+    assert.equal((await write()).status,'semantic_mismatch',span);
+    assert.equal(calls.length,2);
+  }
+});
+
+test('a separate writing instruction does not force a negation into the letter or cancel a real one',async t=>{
+  const context={title:'Thư mời',turns:['Soạn thư mời dự buổi hòa nhạc lúc 7 giờ. Không thu phí.',
+    'Không cần xưng tên. Đi thẳng vào nội dung nhé.']};
+  let body='Mời dự buổi hòa nhạc lúc 7 giờ. Không thu phí.';
+  let reviews=0;
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[body,'Trân trọng.']}),()=>{
+    reviews++;
+    return true;
+  }));
+  const write=async()=>{
+    const {request_digest}=await post({context,confirm:true});
+    return post({context,request_digest},path);
+  };
+  assert.equal((await write()).status,'review_required');
+  body='Mời dự buổi hòa nhạc lúc 7 giờ. Thu phí.';
+  assert.equal((await write()).errors[0].code,'draft_markers');
+  context.turns[1]='Không cần xưng tên khi vào cửa.';
+  body='Mời dự buổi hòa nhạc lúc 7 giờ. Không thu phí.';
+  assert.equal((await write()).errors[0].code,'draft_markers');
+  assert.equal(reviews,1);
+});
+
+test('letter layout depends on a salutation, not incidental mentions of sending',async t=>{
+  const context={title:'Thư mời',turns:['Soạn thư mời dự triển lãm tại sân Gốm.','Bỏ dòng kính gửi nhé.']};
+  const body='Trân trọng mời dự triển lãm tại sân Gốm.';
+  let paragraphs=[body,'Trân trọng.'];
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs}),()=>true));
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  assert.equal((await write()).status,'review_required');
+  paragraphs=['Kính gửi quý vị,',body,'Trân trọng.'];
+  assert.equal((await write()).errors[0].code,'draft_recipient');
+  paragraphs=['Kính gửi sân Gốm,','Trân trọng.'];
+  assert.equal((await write()).errors[0].code,'draft_structure');
+});
+
+test('an appointment may repeat the explicit actor and action, never substitute the reader',async t=>{
+  const context={title:'Lời nhắn',turns:['Nhắn cô Ly hẹn lấy tập tranh tại sân.','Tôi đến lấy tập tranh từ cô Ly.']};
+  let line='Cô Ly ơi, như đã hẹn tôi đến lấy tập tranh tại sân.';
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[line]}),()=>true));
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  assert.equal((await write()).status,'review_required');
+  line='Hẹn cô Ly đến lấy tập tranh tại sân.';
+  assert.equal((await write()).reason,'roles');
+});
+
+test('repair only the ambiguous sentence from the conversation before a fresh full check',async t=>{
+  const context={title:'Lời nhắn',turns:['Tôi là Bình. Nhắn anh Sơn hẹn lấy vé ở sảnh lúc 9 giờ.',
+    'Tôi đến lấy vé từ anh Sơn.']};
+  const intro='Tôi là Bình.',bad='Hẹn anh Sơn lấy vé ở sảnh lúc 9 giờ.';
+  const good='Tôi đến lấy vé từ anh Sơn ở sảnh lúc 9 giờ.';
+  let replacement=good;
+  const calls=[];
+  const post=await client(t,{generate:async({input})=>{
+    const data=JSON.parse(input);
+    calls.push(data);
+    if(data.sentences)return '{"merge":null}';
+    if(data.ambiguous)return JSON.stringify({paragraphs:[replacement]});
+    if(data.messages)return JSON.stringify({paragraphs:[intro+' '+bad]});
+    return JSON.stringify({equivalent:true,issues:[],evidence:[[0],[1,2]]});
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>{calls.length=0;return post({context,request_digest},path);};
+  assert.equal((await write()).draft?.blocks[0].text,intro+' '+good);
+  assert.deepEqual(calls[2],{messages:context.turns,ambiguous:bad});
+  assert.deepEqual(calls[3].paragraphs,[intro,good]);
+  for(replacement of [bad,'Anh Sơn lấy vé ở sảnh lúc 9 giờ.',good.replace('9','8'),good.replace('anh Sơn','anh')]){
+    assert.equal((await write()).status,'semantic_mismatch');
+    assert.equal(calls.length,3);
+  }
+});
+
 test('an editorial clarification with no new scalar facts changes the confirmed draft input',async t=>{
   const prompt='Nhắn chị An hẹn lấy tranh lúc 9 giờ sáng.';
   const message='Viết rõ tôi tới lấy tranh từ chị ấy.';
@@ -169,6 +287,9 @@ test('a changed recipient is blocked before review and a reviewer timeout return
   const {request_digest}=await post({context,confirm:true});
   const write=()=>post({context,request_digest},path);
   assert.equal((await write()).code,502);
+  assert.equal(reviews,0);
+  recipient='đội M';
+  assert.equal((await write()).errors[0].code,'draft_recipient');
   assert.equal(reviews,0);
   recipient='đội Mơ';
   const result=await write();
