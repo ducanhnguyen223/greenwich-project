@@ -8,6 +8,19 @@ const hour=(event,quote)=>({key:'time',quote,event});
 const notice=facts=>ai({type:'document',title:'Thông báo',quotes:[],facts});
 const update=facts=>ai({type:'update',facts});
 
+test('an inferred heading alone cannot make a time choice into a meeting',async()=>{
+  const provider=ai({type:'document',title:'Thông báo họp',quotes:[],facts:[]});
+  const a=await intake({prompt:'Nhắn nhóm Cam tới nhà văn hóa lúc 14 giờ hoặc 15 giờ.'},provider);
+  assert.equal(a.next,'choose');
+  assert.doesNotMatch(a.question,/họp/iu);
+  const b=await intake({context:a.context,pick:'15 giờ'});
+  assert.equal(b.next,'confirm');
+  assert.equal(b.details.time,'15 giờ');
+  const meeting=await intake({prompt:'Mời nhóm Cam họp lúc 14 giờ hoặc 15 giờ.'},provider);
+  assert.equal(meeting.next,'choose');
+  assert.equal((await intake({context:meeting.context,pick:'14 giờ'})).next,'clarify');
+});
+
 test('a genre word inside a follow-up is not a topic switch; a real switch remains isolated',async()=>{
   const prompt='Nhắn tổ Đào mang mẫu tới xưởng lúc 8 giờ sáng thứ tư.';
   const message='Nhớ thông báo cả việc nhận lại mẫu lúc 4 giờ chiều cùng ngày.';

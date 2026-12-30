@@ -138,7 +138,7 @@ function conversation(context:Context,confirm=false) {
   const cancellation=/(?:không|hủy|hoãn) (?:cuộc )?họp/iu.test(subject);
   const patterns:Partial<Record<Field,RegExp>>=template && 'fields' in template?
     Object.fromEntries(Object.entries(template.fields).map(([key,f])=>[key,f.pattern])):
-    /họp/iu.test(subject)&&!cancellation?meeting:{};
+    /họp/iu.test(turns[0].normalize('NFC'))&&!cancellation?meeting:{};
   function label(key:string){
     if(key==='time'&&!patterns.time)return 'giờ';
     if(key==='date'&&!patterns.date)return 'ngày';
