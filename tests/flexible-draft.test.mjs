@@ -26,6 +26,7 @@ test('an editorial clarification with no new scalar facts changes the confirmed 
       {type:'document',title:'Lời nhắn',quotes:[],facts:[{key:'người nhận',quote:'chị An'},{key:'time',quote:'9 giờ sáng'}]},
       {type:'update',facts:[]},
       {paragraphs:['Chị An ơi, tôi tới lấy tranh từ chị lúc 9 giờ sáng.']},
+      {merge:null},
       {equivalent:true,issues:[],evidence:[[0,1]]}
     ][inputs.length-1]);
   }});
@@ -39,7 +40,7 @@ test('an editorial clarification with no new scalar facts changes the confirmed 
   const {request_digest}=await post({context,confirm:true});
   assert.equal((await post({context,request_digest},path)).status,'review_required');
   assert.deepEqual(inputs[2].messages,[prompt,message]);
-  assert.deepEqual(inputs[3].sources,[prompt,message]);
+  assert.deepEqual(inputs[4].sources,[prompt,message]);
 });
 
 test('a reviewer cannot replace a stated writer with the addressee, or force an introduction',async t=>{
@@ -210,7 +211,8 @@ test('a valid sentence index must support the numbers in its paragraph',async t=
 });
 function simulatedReview(generate,accept){
   return {generate:async({input})=>{
-    const {sources,paragraphs}=JSON.parse(input);
+    const {sources,paragraphs,sentences}=JSON.parse(input);
+    if(sentences)return '{"merge":null}';
     if(!paragraphs)return generate();
     return JSON.stringify({equivalent:accept(paragraphs,[sources.join(' ')]),issues:[],evidence:paragraphs.map(()=>sources.map((_,i)=>i))});
   }};
@@ -248,6 +250,112 @@ test('natural paraphrases need a second check grounded in each source paragraph'
   review='{"equivalent":false,'+JSON.stringify(good).slice(1);
   assert.equal((await write()).code,502);
 });
+test('merge only a repeated event and review the new sentence against the original turns',async t=>{
+  const context={title:'Lời nhắn',turns:['Tôi là Hoa. Nhắn chị Lan hẹn lấy sách ở sân lúc 9 giờ.',
+    'Tôi đến nhận sách từ chị Lan. Không gửi qua bưu điện.']};
+  const first='Tôi là Hoa.',last='Không gửi qua bưu điện.';
+  const split=['Chị Lan ơi, hẹn lấy sách ở sân lúc 9 giờ.','Tôi đến nhận sách từ chị Lan.'];
+  const combined='Chị Lan ơi, tôi đến nhận sách từ chị ở sân lúc 9 giờ.';
+  const inputs=[];
+  const post=await client(t,{generate:async({input})=>{
+    inputs.push(JSON.parse(input));
+    return JSON.stringify([
+      {paragraphs:[[first,...split].join(' '),last]},
+      {merge:[1,combined]},
+      {equivalent:true,issues:[],evidence:[[0],[1,2],[3]]}
+    ][inputs.length-1]);
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  const res=await post({context,request_digest},path);
+  assert.equal(res.status,'review_required');
+  assert.deepEqual(res.draft.blocks.map(b=>b.text),[first+' '+combined,last]);
+  assert.equal(inputs.length,3);
+  assert.deepEqual(inputs[1],{sentences:[first,...split,last]});
+  assert.deepEqual(inputs[2].sources,context.turns.flatMap(t=>t.split(/(?<=\.) /)));
+  assert.deepEqual(inputs[2].paragraphs,[first,combined,last]);
+});
+
+test('merge only repeated clauses inside a single sentence without changing the verified time',async t=>{
+  const context={title:'Thông báo',turns:['Hẹn trồng cây tại sân lúc 7 giờ.','Đội Sao sẽ trực tiếp trồng cây.']};
+  const repeated='Hẹn trồng cây tại sân lúc 7 giờ, Đội Sao sẽ trực tiếp trồng cây.';
+  const compact='Đội Sao sẽ trực tiếp trồng cây tại sân lúc 7 giờ.';
+  const post=await client(t,{generate:async({input})=>{
+    const data=JSON.parse(input);
+    if(data.messages)return JSON.stringify({paragraphs:[repeated]});
+    if(data.sentences)return JSON.stringify({merge:[0,compact]});
+    return JSON.stringify({equivalent:true,issues:[],evidence:[[0,1]]});
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  const res=await post({context,request_digest},path);
+  assert.equal(res.draft.blocks[0].text,compact);
+});
+
+test('merge candidate must not drop a named party stated in both turns',async t=>{
+  const context={title:'Lời nhắn',turns:['Nhắn cô Lệ hẹn lấy sổ tại sân.','Tôi sẽ tới nhận sổ từ cô Lệ.']};
+  const post=await client(t,{generate:async({input})=>{
+    const data=JSON.parse(input);
+    if(data.messages)return JSON.stringify({paragraphs:['Cô Lệ ơi, hẹn lấy sổ tại sân. Tôi tới nhận sổ từ cô Lệ.']});
+    if(data.sentences)return JSON.stringify({merge:[0,'Tôi sẽ tới nhận sổ tại sân.']});
+    return JSON.stringify({equivalent:true,issues:[],evidence:[[0,1]]});
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  assert.deepEqual(await post({context,request_digest},path),{code:422,status:'semantic_mismatch',reason:'omission'});
+});
+
+test('a name repeated in a removal instruction is not required in the final prose',async t=>{
+  const context={title:'Lời nhắn',turns:['Nhắn cô An hẹn nhận ảnh.','Bỏ tên cô An, người nhận là cô Bình.']};
+  const line='Cô Bình ơi, hẹn nhận ảnh nhé.';
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[line]}),()=>true));
+  const {request_digest}=await post({context,confirm:true});
+  assert.equal((await post({context,request_digest},path)).status,'review_required');
+});
+
+test('merge candidate cannot bypass checks or start a loop',async t=>{
+  const context={title:'Thông báo',turns:['Hẹn nộp kế hoạch lúc 8 giờ.','Gửi kế hoạch trừ phụ lục.']};
+  const lines=['Nộp kế hoạch lúc 8 giờ.','Gửi kế hoạch trừ phụ lục.'];
+  const combined='Nộp kế hoạch trừ phụ lục lúc 8 giờ.';
+  for(const [merge,expected] of [
+    [[0,combined],3],[[1,combined],2],[[0,lines.join(' ')],2],
+    [[0,'Nộp kế hoạch lúc 7 giờ.'],2],[[0,'Nộp kế hoạch lúc 8 giờ.'],2]
+  ]){
+    let calls=0;
+    const post=await client(t,{generate:async()=>JSON.stringify(++calls===1?{paragraphs:lines}:
+      calls===2?{merge}:{equivalent:false,issues:['duplicate'],evidence:[]})});
+    const {request_digest}=await post({context,confirm:true});
+    const result=await post({context,request_digest},path);
+    assert.equal(calls,expected);
+    assert.equal(result.status,'semantic_mismatch');
+    assert.doesNotMatch(JSON.stringify(result),/merge|kế hoạch|phụ lục/);
+  }
+});
+
+test('distinct actions on the same object retain their own times, exception and negation',async t=>{
+  const lines=['Gửi bản in lúc 8 giờ, trừ phụ lục.','Thu bản in lúc 10 giờ.','Không thu bản gốc.'];
+  const context={title:'Thông báo',turns:lines};
+  let calls=0;
+  const post=await client(t,{generate:async()=>JSON.stringify(++calls===1?{paragraphs:lines}:
+    calls===2?{merge:null}:{equivalent:true,issues:[],evidence:[[0],[1],[2]]})});
+  const {request_digest}=await post({context,confirm:true});
+  const result=await post({context,request_digest},path);
+  assert.deepEqual(result.draft.blocks.map(b=>b.text),lines);
+  assert.equal(calls,3);
+});
+
+test('a proposed merge never reaches the client after a failed second opinion',async t=>{
+  const context={title:'Lời nhắn',turns:['Nhắn tổ Lam nhận tranh.','Tổ Lam là bên nhận.']};
+  const proposal='Tổ Lam gửi tranh cho nhóm khác.';
+  let calls=0;
+  const post=await client(t,{generate:async()=>JSON.stringify([
+    {paragraphs:['Tổ Lam nhận tranh.','Tổ Lam là bên nhận.']},
+    {merge:[0,proposal]},
+    {equivalent:false,issues:['roles'],evidence:[]}
+  ][calls++])});
+  const {request_digest}=await post({context,confirm:true});
+  const result=await post({context,request_digest},path);
+  assert.deepEqual(result,{code:422,status:'semantic_mismatch',reason:'roles'});
+  assert.equal(calls,3);
+});
+
 test('preserve a meeting verb shared with the title and reject a missing action',async t=>{
   const source='Họp nhóm Mùa Thu lúc 14 giờ ngày 12/05/2027.';
   let paragraphs=[source];
@@ -293,11 +401,29 @@ test('model cannot discard the subject or return a one-line echo as a letter',as
   const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs}),p=>p[1]?.includes('triển lãm')===true));
   const {request_digest}=await post({context,confirm:true});
   const write=()=>post({context,request_digest},path);
-  assert.equal((await write()).code,502);
+  const invalid=await write();
+  assert.equal(invalid.code,502);
+  assert.equal(invalid.errors[0].code,'draft_structure');
+  assert.doesNotMatch(JSON.stringify(invalid),/Trúc|triển lãm/);
   paragraphs=['Kính gửi nhóm Trúc,','Xin cảm ơn.','Trân trọng.'];
   assert.equal((await write()).status,'semantic_mismatch');
   paragraphs[1]='Xin cảm ơn nhóm Trúc đã hỗ trợ triển lãm.';
   assert.equal((await write()).code,200);
+});
+
+test('tell malformed prose from ungrounded numbers and an unreadable review without exposing content',async t=>{
+  const context={title:'Lời mời',turns:['Mời nhóm Vải tới lúc 15 giờ.']};
+  let reply;
+  const post=await client(t,{generate:async({input})=>JSON.parse(input).sources?'private review':reply});
+  const {request_digest}=await post({context,confirm:true});
+  for(const [body,code] of [[null,'draft_format'],['Mời nhóm Vải tới lúc 12 giờ.','draft_markers'],
+    ['Mời nhóm Vải tới lúc 15 giờ.','review_format']]){
+    reply=body?JSON.stringify({paragraphs:[body]}):'private provider text';
+    const result=await post({context,request_digest},path);
+    assert.equal(result.code,502);
+    assert.equal(result.errors[0].code,code);
+    assert.doesNotMatch(JSON.stringify(result),/private|Vải/);
+  }
 });
 test('apply a resolved meeting correction without copying superseded evidence to the draft',async t=>{
   const post=await client(t);

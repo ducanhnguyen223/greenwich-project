@@ -7,9 +7,11 @@ type Failure = 'configuration' | 'invalid_input' | 'authentication' | 'rate_limi
 
 export class ProviderError extends Error {
   readonly code: Failure;
+  readonly reason?: 'draft_format' | 'draft_structure' | 'draft_recipient' | 'draft_markers' | 'review_format';
 
-  constructor(code: Failure) {
+  constructor(code: Failure, reason?: ProviderError['reason']) {
     super(code);
     this.code = code;
+    this.reason = reason;
   }
 }
