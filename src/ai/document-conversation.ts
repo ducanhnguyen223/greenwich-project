@@ -2,7 +2,7 @@ import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {z} from 'zod';
 import {conversationDate,handoverDateSchema} from '../handover-date.ts';
 import {conversationText, handoverTextSchema as text} from '../handover-text.ts';
-import {annotation,interpretReply,introduction,localIntent,softwareRequest} from './document-intent.ts';
+import {annotation,interpretReply,introduction,localIntent,mentionsMeeting,softwareRequest} from './document-intent.ts';
 import type {AiProvider} from './provider.ts';
 import {documentPlan} from './document-plan.ts';
 import {selectTemplate} from '../controlled-templates.ts';
@@ -140,7 +140,7 @@ function conversation(context:Context,confirm=false) {
   const cancellation=/(?:không|hủy|hoãn) (?:cuộc )?họp/iu.test(subject);
   const patterns:Partial<Record<Field,RegExp>>=template && 'fields' in template?
     Object.fromEntries(Object.entries(template.fields).map(([key,f])=>[key,f.pattern])):
-    /họp/iu.test(turns[0].normalize('NFC'))&&!cancellation?meeting:{};
+    mentionsMeeting(turns[0])&&!cancellation?meeting:{};
   function label(key:string){
     if(key==='time'&&!patterns.time)return 'giờ';
     if(key==='date'&&!patterns.date)return 'ngày';
