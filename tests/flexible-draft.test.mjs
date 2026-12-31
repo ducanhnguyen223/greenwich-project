@@ -230,6 +230,66 @@ test('repair only the ambiguous sentence from the conversation before a fresh fu
   }
 });
 
+test('a reviewer can isolate one inverted role, not supply a replacement or authorize it',async t=>{
+  const context={title:'Bản ghi công việc',turns:['Ghi lại việc Minh gửi bản in cho cô An lúc 9 giờ. Cô An kiểm tra bản in lúc 9 giờ.']};
+  const wrong='Cô An gửi bản in cho Minh lúc 9 giờ.',rest='Cô An kiểm tra bản in lúc 9 giờ.';
+  const right='Minh gửi bản in cho cô An lúc 9 giờ.';
+  const fault={equivalent:false,issues:['roles'],quote:wrong,evidence:[]};
+  let verdict=fault,replacement=right,last={equivalent:true,issues:[],evidence:[[0],[1]]};
+  const calls=[];
+  const post=await client(t,{generate:async({input})=>{
+    calls.push(JSON.parse(input));
+    return JSON.stringify([{paragraphs:[wrong,rest]},verdict,{paragraphs:[replacement]},last][calls.length-1]);
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>{calls.length=0;return post({context,request_digest},path);};
+  const result=await write();
+  assert.equal(result.status,'review_required',JSON.stringify(result));
+  assert.deepEqual(result.draft.blocks.map(b=>b.text),[right,rest]);
+  assert.deepEqual(calls[2],{messages:context.turns,ambiguous:wrong});
+  assert.deepEqual(calls[3].paragraphs,[right,rest]);
+  const blocked={code:422,status:'semantic_mismatch',reason:'roles'};
+  for(replacement of [wrong,wrong.replace('.', '!'),right.replace('Minh','Nam'),right.replace('9','10')]){
+    assert.deepEqual(await write(),blocked);
+    assert.equal(calls.length,3);
+  }
+  replacement=right;
+  last={equivalent:true,issues:[],evidence:[[0],[0,1]]};
+  replacement='Minh kiểm tra bản in lúc 9 giờ cho cô An.';
+  assert.deepEqual(await write(),blocked);
+  replacement=right;
+  last={equivalent:true,issues:[],evidence:[[1],[1]]};
+  assert.equal((await write()).reason,'evidence');
+  last={...fault,quote:right};
+  assert.deepEqual(await write(),blocked);
+  assert.equal(calls.length,4);
+  for(verdict of [{...fault,quote:'Cô An'},{...fault,quote:right},{...fault,cut:true},
+    {...fault,issues:['roles','omission']},{...fault,equivalent:true},{...fault,evidence:[[0]]}]){
+    assert.deepEqual(await write(),blocked);
+    assert.equal(calls.length,2);
+  }
+});
+
+test('a first-person writing request does not make the speaker a beneficiary',async t=>{
+  const context={title:'Lời xin lỗi',turns:['Viết giúp tôi lời xin lỗi vì đã đến muộn.']};
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:['Tôi xin lỗi vì đã đến muộn.']}),()=>true));
+  const {request_digest}=await post({context,confirm:true});
+  assert.equal((await post({context,request_digest},path)).status,'review_required');
+});
+
+test('a beneficiary mentioned twice is not a writer even outside a letter',async t=>{
+  const context={title:'Lời cảm ơn',turns:['Cảm ơn chị Nga đã tặng sách cho tổ Mơ và gửi tranh cho tổ Mơ.']};
+  const line='Tổ Mơ xin cảm ơn chị Nga đã tặng sách và gửi tranh cho tổ Mơ.';
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[line]}),()=>true));
+  const write=async()=>{
+    const {request_digest}=await post({context,confirm:true});
+    return post({context,request_digest},path);
+  };
+  assert.deepEqual(await write(),{code:422,status:'semantic_mismatch',reason:'roles'});
+  context.turns.push('Người gửi là tổ Mơ.');
+  assert.equal((await write()).status,'review_required');
+});
+
 test('an editorial clarification with no new scalar facts changes the confirmed draft input',async t=>{
   const prompt='Nhắn chị An hẹn lấy tranh lúc 9 giờ sáng.';
   const message='Viết rõ tôi tới lấy tranh từ chị ấy.';
