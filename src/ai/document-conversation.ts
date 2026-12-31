@@ -237,6 +237,7 @@ function conversation(context:Context,confirm=false) {
       const prior=clockEvent(messages.slice(0,-1).join('\n'),previous,analysis.previousEvent);
       if(prior)events.set(prior,'time');
     }
+    const appointments:{clock:string;action?:string}[]=[];
     for(const {key:raw,quote,event} of analysis?.facts??[]){
       const name=raw.normalize('NFC').toLowerCase();
       const key=(Object.keys(patterns) as Field[]).find(k=>k===name||labels[k]===name||
@@ -281,12 +282,18 @@ function conversation(context:Context,confirm=false) {
         const full=clocks?.length===1 && clocks[0].replace(daypart,'')===clock ? clocks[0] : clock;
         const hint=event??/^(?:giờ|thời gian) (.+)$/u.exec(name)?.[1];
         const action=canGroup?clockEvent(turn,full,hint):undefined;
-        if(action && !events.has(action) && (!values.has('time') || events.size>0)){
-          events.set(action,events.size?'Giờ '+action:'time');
-        }
-        remember((action && events.get(action)) || 'time',full);
+        appointments.push({clock:full,action});
         if(day)remember('date',day[1]);
       }else remember(key,quote);
+    }
+    for(const {clock,action} of appointments){
+      // Two annotations of one mention are not two competing appointments.
+      if(!action && appointments.some(a=>a.clock===clock && a.action) &&
+         turn.match(meeting.time)?.filter(t=>t===clock).length===1)continue;
+      if(action && !events.has(action) && (!values.has('time') || events.size>0)){
+        events.set(action,events.size?'Giờ '+action:'time');
+      }
+      remember((action && events.get(action)) || 'time',clock);
     }
     if(canGroup){
       const {choice,mentions}=clockMentions(turn);

@@ -129,6 +129,48 @@ test('distinct actions retain their clocks across turns and reach the confirmed 
   assert.equal((await intake({context,confirm:true})).status,'invalid_input');
 });
 
+test('a repeated clock without an action never competes with the same grounded clock in that turn',async()=>{
+  const prompt='Nhờ tổ Muối gửi bản thảo lúc 9 giờ sáng thứ tư.';
+  const message='Nhận góp ý lúc 3 giờ chiều cùng ngày.';
+  const pairs=(action,clock,day)=>[
+    [{key:'time',quote:clock},hour(action,clock+' '+day)],
+    [hour(action,clock),{key:'giờ',quote:clock+' '+day}]
+  ];
+  for(const first of pairs('gửi bản thảo','9 giờ sáng','thứ tư')){
+    const a=await intake({prompt},notice(first));
+    for(const second of pairs('Nhận góp ý','3 giờ chiều','cùng ngày')){
+      const b=await intake({context:a.context,message},update(second));
+      assert.equal(b.next,'confirm');
+      assert.deepEqual(b.details,{'Giờ gửi bản thảo':'9 giờ sáng',date:'thứ tư','Giờ nhận góp ý':'3 giờ chiều'});
+      assert.deepEqual(b.context.annotations.map(a=>a.facts),[first,second]);
+      assert.equal((await intake({context:b.context,confirm:true})).next,'confirmed');
+    }
+    const c=await intake({context:a.context,message:'Gửi bản thảo lúc 10 giờ sáng.'},
+      update([{key:'time',quote:'10 giờ sáng'},hour('Gửi bản thảo','10 giờ sáng')]));
+    assert.equal(c.next,'choose');
+  }
+});
+
+test('recover only a unique literal event when the model drops an aspect word',async()=>{
+  const prompt='Nhắn nhóm Mai gửi mẫu lúc 8 giờ sáng.';
+  const a=await intake({prompt},notice([hour('gửi mẫu','8 giờ sáng')]));
+  const reply=update([hour('chị Hạ phản hồi','3 giờ chiều')]);
+  const message='Bổ sung chị Hạ sẽ phản hồi lúc 3 giờ chiều.';
+  const b=await intake({context:a.context,message},reply);
+  assert.equal(b.next,'confirm');
+  assert.deepEqual(b.details,{'Giờ gửi mẫu':'8 giờ sáng','Giờ chị hạ sẽ phản hồi':'3 giờ chiều'});
+  assert.equal(b.context.annotations[1].facts[0].event,'chị Hạ sẽ phản hồi');
+  assert.deepEqual(b.context.turns,[prompt,message]);
+  const first=await intake({prompt:message},notice([hour('chị Hạ phản hồi','3 giờ chiều')]));
+  assert.equal(first.context.annotations[0].facts[0].event,'chị Hạ sẽ phản hồi');
+  for(const text of ['chị Hạ chưa phản hồi','chị Hạ không phản hồi','chị Hạ sẽ không phản hồi',
+    'chị Thu sẽ phản hồi','chị Hạ đã phản hồi, chị Hạ sẽ phản hồi','chị Hạ. Sẽ phản hồi']){
+    await assert.rejects(intake({context:a.context,message:text+' lúc 3 giờ chiều.'},reply),{code:'invalid_response'});
+  }
+  await assert.rejects(intake({context:a.context,message},update([hour('chị Hạ phản hồi','4 giờ chiều')])),
+    {code:'invalid_response'});
+});
+
 test('recover a missing first event from only its clock clause, never overwrite the old turn',async()=>{
   const prompt='Nhắn tổ Cam: gửi bài lúc 7 giờ sáng. Không đính kèm ảnh.';
   const message='Nhận kết quả lúc 5 giờ chiều.';

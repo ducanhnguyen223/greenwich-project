@@ -7,8 +7,32 @@ import {ProviderError,type AiProvider} from './provider.ts';
 const label=text.refine(s=>/^\p{L}[\p{L}\p{M} _-]{0,59}$/u.test(s) && !Object.hasOwn(Object.prototype,s));
 const facts=z.array(z.strictObject({key:label,quote:text,event:label.optional()})).max(32);
 const factMembers=(items:z.infer<typeof facts>)=>items.reduce((n,f)=>n+Object.keys(f).length,0);
-const grounded=(input:string,items:z.infer<typeof facts>)=>items.every(f=>
-  input.includes(f.quote) && (!f.event || input.includes(f.event)));
+// Restore a single omitted aspect word only from a unique, contiguous source span.
+function literalEvent(input:string,event:string){
+  const tokens=[...input.matchAll(/[\p{L}\p{M}_-]+/gu)];
+  const parts=event.split(' ');
+  let found:string|undefined;
+  for(const [i,word] of tokens.entries()){
+    const end=tokens[i+parts.length];
+    if(word[0]!==parts[0] || !end || end[0]!==parts.at(-1))continue;
+    const span=input.slice(word.index,end.index+end[0].length);
+    if(span.replace(/ (?:sẽ|đã|đang) /u,' ')!==event || !label.safeParse(span).success)continue;
+    if(found)return;
+    found=span;
+  }
+  return found;
+}
+// Only the newly parsed annotations can change, never the quoted values or transcript.
+function grounded(input:string,items:z.infer<typeof facts>){
+  return items.every(f=>{
+    if(!input.includes(f.quote))return false;
+    if(!f.event || input.includes(f.event))return true;
+    const span=f.key==='time' && literalEvent(input,f.event);
+    if(!span)return false;
+    f.event=span;
+    return true;
+  });
+}
 const heading=text.refine(s=>s.length<=100&&!/[\r\n<>{}]/u.test(s));
 export const questionText=text.refine(s=>s.length<=240 && /^[^?<>{}\r\n]+\?$/u.test(s));
 const plan=z.strictObject({outline:z.array(heading).min(1).max(10),optional:z.array(heading).max(8),
@@ -19,7 +43,8 @@ export const factPrompt='Thêm "facts":[{"key":"nhãn ngắn","quote":"cụm ngu
   'Chỉ trích từ tin mới, giữ nguyên chữ số, số viết bằng chữ và đơn vị. Không tự điền hoặc đổi đơn vị. '+
   'Dùng date cho ngày, time cho giờ hẹn, room cho địa điểm trong mọi văn bản. Tách ngày và giờ thành hai cụm. '+
   'Với từng giờ có hành động cụ thể, kể cả khi chỉ có một giờ, trả {"key":"time","quote":"giờ nguyên văn","event":"cụm hành động nguyên văn"}. '+
-  'event là động từ và đối tượng ngắn trong cùng mệnh đề, không có giờ, số hay dấu câu. '+
+  'event là cụm hành động chép liền mạch trong cùng mệnh đề, không có giờ, số hay dấu câu. '+
+  'Không ghép các từ rời, không bỏ từ ở giữa. Mỗi mốc chỉ trích một lần, ngay trong fact time có event. '+
   'Giữ riêng từng việc dù cùng ngày. Khi chỉ đổi giờ, nêu phương án hoặc không có hành động rõ trong tin mới, bỏ event. '+
   'Dùng duration, price, deposit, period cho thời hạn, giá, cọc, kỳ tính tiền thuê. '+
   'Dữ kiện khác dùng nhãn tiếng Việt riêng theo nghĩa; không coi điều bị phủ định là dữ kiện khẳng định. '+
