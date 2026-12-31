@@ -66,9 +66,11 @@ function clockClause(turn:string,clock:string){
 }
 function clockEvent(turn:string,clock:string,event?:string){
   if(!event || /\?|(?:^|\s)(?:hay|hoặc|đổi sang|chuyển sang|sửa thành)\s/iu.test(turn))return;
-  const part=clockClause(turn,clock);
-  if(!part || !(' '+part.replace(/[:()]/gu,' ').toLowerCase()+' ').includes(' '+event.toLowerCase()+' '))return;
-  return event.normalize('NFC').toLowerCase();
+  const part=clockClause(turn,clock)?.normalize('NFC').replace(/[:()]/gu,' ');
+  if(!part)return;
+  const phrase=event.normalize('NFC');
+  const at=(' '+part+' ').toLowerCase().indexOf(' '+phrase.toLowerCase()+' ');
+  if(at>=0)return part.slice(at,at+phrase.length);
 }
 
 // Recover literal times, not inferred actions. Durations and retracted
@@ -147,6 +149,7 @@ function conversation(context:Context,confirm=false) {
   }
   const values=new Map<string,string[]>();
   const events=new Map<string,string>();
+  const eventName=(name:string)=>[...events.keys()].find(key=>key.toLowerCase()===name.toLowerCase());
   const withdrawn=new Set<string>();
   const canGroup=!patterns.time && !template && context.annotations?.length
     && documentPlan(context,{},true,false).mode==='flexible';
@@ -158,8 +161,24 @@ function conversation(context:Context,confirm=false) {
     values.set(key,items);
     missing.delete(key);
   }
-  const conflict=()=>[...values].find(([,items])=>items.length>1);
   let messages:string[]|undefined=[];
+  function eventPlaces(){
+    const rooms=values.get('room');
+    if(!messages || !rooms || rooms.length<2 || rooms.length!==events.size)return;
+    const source=messages.join('\n');
+    const places=new Map<string,string>();
+    for(const [action,slot] of events){
+      const times=values.get(slot);
+      if(times?.length!==1)return;
+      const clause=clockClause(source,times[0]);
+      if(!clause || !clockEvent(clause,times[0],action))return;
+      const matches=rooms.filter(room=>clause.includes(room));
+      if(matches.length!==1 || places.has(matches[0]))return;
+      places.set(matches[0],action);
+    }
+    return places;
+  }
+  const conflict=()=>[...values].find(([key,items])=>items.length>1 && !(key==='room' && eventPlaces()));
   for(const [index,turn] of turns.entries()){
     const pending=conflict();
     if(typeof turn!=='string'){
@@ -178,8 +197,8 @@ function conversation(context:Context,confirm=false) {
       const answer=normalized.replace(/^giờ |[.!]$/gu,'');
       const clarified=pendingEdit?.action && !validTime.test(answer)?pendingEdit.clock+' '+answer:answer;
       const clock=edit?.[2]??(pendingEdit?.action?clarified:pendingEdit?.clock);
-      const action=edit?edit[1]:pendingEdit?.action??answer;
-      if(clock && validTime.test(clock) && (edit || action && events.has(action))){
+      const action=eventName(edit?edit[1]??'':pendingEdit?.action??answer);
+      if(clock && validTime.test(clock) && (edit || action)){
         const slot=action && events.get(action);
         const old=slot && values.get(slot)?.[0];
         const clocks=messages.join('\n').match(meeting.time)??[];
@@ -286,7 +305,8 @@ function conversation(context:Context,confirm=false) {
         if(day)remember('date',day[1]);
       }else remember(key,quote);
     }
-    for(const {clock,action} of appointments){
+    for(const {clock,action:phrase} of appointments){
+      const action=phrase && (eventName(phrase)??phrase);
       // Two annotations of one mention are not two competing appointments.
       if(!action && appointments.some(a=>a.clock===clock && a.action) &&
          turn.match(meeting.time)?.filter(t=>t===clock).length===1)continue;
@@ -316,6 +336,7 @@ function conversation(context:Context,confirm=false) {
     !!pending||missing.size>0||!!pendingEdit,confirm);
   const firstEvent=events.keys().next().value;
   const details=Object.fromEntries(known.map(([k,v])=>[k==='time'&&events.size>1?'Giờ '+firstEvent:k,v[0]]));
+  for(const [place,action] of eventPlaces()??[])details['Địa điểm '+action]=place;
   if(canGroup && messages && !pending && !pendingEdit){
     const shown=new Set(Object.values(details).flatMap(v=>v.match(meeting.time)??[]));
     const omitted=messages.flatMap(s=>clockMentions(s).mentions)

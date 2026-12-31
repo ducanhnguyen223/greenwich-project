@@ -141,7 +141,7 @@ test('a repeated clock without an action never competes with the same grounded c
     for(const second of pairs('Nhận góp ý','3 giờ chiều','cùng ngày')){
       const b=await intake({context:a.context,message},update(second));
       assert.equal(b.next,'confirm');
-      assert.deepEqual(b.details,{'Giờ gửi bản thảo':'9 giờ sáng',date:'thứ tư','Giờ nhận góp ý':'3 giờ chiều'});
+      assert.deepEqual(b.details,{'Giờ gửi bản thảo':'9 giờ sáng',date:'thứ tư','Giờ Nhận góp ý':'3 giờ chiều'});
       assert.deepEqual(b.context.annotations.map(a=>a.facts),[first,second]);
       assert.equal((await intake({context:b.context,confirm:true})).next,'confirmed');
     }
@@ -158,7 +158,7 @@ test('recover only a unique literal event when the model drops an aspect word',a
   const message='Bổ sung chị Hạ sẽ phản hồi lúc 3 giờ chiều.';
   const b=await intake({context:a.context,message},reply);
   assert.equal(b.next,'confirm');
-  assert.deepEqual(b.details,{'Giờ gửi mẫu':'8 giờ sáng','Giờ chị hạ sẽ phản hồi':'3 giờ chiều'});
+  assert.deepEqual(b.details,{'Giờ gửi mẫu':'8 giờ sáng','Giờ chị Hạ sẽ phản hồi':'3 giờ chiều'});
   assert.equal(b.context.annotations[1].facts[0].event,'chị Hạ sẽ phản hồi');
   assert.deepEqual(b.context.turns,[prompt,message]);
   const first=await intake({prompt:message},notice([hour('chị Hạ phản hồi','3 giờ chiều')]));
@@ -185,7 +185,7 @@ test('recover a missing first event from only its clock clause, never overwrite 
   assert.equal(input.previousClock,'Nhắn tổ Cam: gửi bài lúc 7 giờ sáng');
   assert.ok(!JSON.stringify(input).includes('đính kèm'));
   assert.deepEqual(b.context.annotations[0],old);
-  assert.deepEqual(b.details,{'Giờ gửi bài':'7 giờ sáng','Giờ nhận kết quả':'5 giờ chiều'});
+  assert.deepEqual(b.details,{'Giờ gửi bài':'7 giờ sáng','Giờ Nhận kết quả':'5 giờ chiều'});
   assert.equal((await intake({context:b.context,confirm:true})).next,'confirmed');
   await assert.rejects(intake({context:a.context,message},ai({...response,previousEvent:'trao giải'})),{code:'invalid_response'});
   const c=await intake({context:a.context,message:'Hay là lúc 5 giờ chiều?'},update([{key:'time',quote:'5 giờ chiều'}]));
@@ -200,6 +200,43 @@ test('a Vietnamese event label only counts if the action occurs in that clock cl
     const b=await intake({context:a.context,message},update([hour('nhận lại bản vẽ','3 giờ chiều')]));
     assert.equal(b.next,key.includes('nộp')?'confirm':'choose');
   }
+});
+
+test('keep separate places for separate timed events, not competing locations for one event',async()=>{
+  const room=quote=>({key:'room',quote});
+  const prompt='Nhắn tổ Sen mang tranh tới sân Trúc lúc 8 giờ sáng.';
+  const message='Nhớ báo thêm việc lấy lại tranh ở quầy Đào lúc 4 giờ chiều.';
+  const first=[room('sân Trúc'),hour('mang tranh','8 giờ sáng')];
+  const second=[hour('lấy lại tranh','4 giờ chiều'),room('quầy Đào')];
+  const a=await intake({prompt},notice(first));
+  const b=await intake({context:a.context,message},update(second));
+  const joined=await intake({prompt:prompt+' '+message},notice([...first,...second]));
+  for(const result of [b,joined]){
+    assert.equal(result.next,'confirm');
+    assert.deepEqual(result.details,{'Giờ mang tranh':'8 giờ sáng','Giờ lấy lại tranh':'4 giờ chiều',
+      'Địa điểm mang tranh':'sân Trúc','Địa điểm lấy lại tranh':'quầy Đào'});
+    assert.equal((await intake({context:result.context,confirm:true})).next,'confirmed');
+  }
+  const later=await intake({context:b.context,message:'Đổi giờ lấy lại tranh sang 5 giờ chiều.'},update([]));
+  assert.equal(later.details['Địa điểm lấy lại tranh'],'quầy Đào');
+  assert.equal(later.details['Giờ lấy lại tranh'],'5 giờ chiều');
+  const different=await intake({context:b.context,message:'Đổi sang sân Mây.'},update([room('sân Mây')]));
+  assert.notEqual(different.next,'confirm');
+  for(const text of ['Hoặc ở quầy Đào.', 'Lấy lại tranh lúc 4 giờ chiều. Địa điểm là quầy Đào.']){
+    const result=await intake({context:a.context,message:text},update(text.startsWith('Hoặc')?
+      [room('quầy Đào')]:[hour('Lấy lại tranh','4 giờ chiều'),room('quầy Đào')]));
+    assert.equal(result.next,'choose');
+  }
+});
+
+test('keep original event casing in summaries and questions while matching edits without case',async()=>{
+  const prompt='Nhắn tổ Sen: gặp cô Vân lúc 8 giờ sáng, tới sân Đá lúc 2 giờ chiều.';
+  const a=await intake({prompt},notice([hour('gặp cô Vân','8 giờ sáng'),hour('tới sân Đá','2 giờ chiều')]));
+  assert.deepEqual(a.details,{'Giờ gặp cô Vân':'8 giờ sáng','Giờ tới sân Đá':'2 giờ chiều'});
+  const b=await intake({context:a.context,message:'Đổi sang 9 giờ sáng.'},update([]));
+  assert.match(b.question,/gặp cô Vân.*tới sân Đá/);
+  const c=await intake({context:b.context,message:'Gặp cô vân.'},update([]));
+  assert.deepEqual(c.details,{'Giờ gặp cô Vân':'9 giờ sáng','Giờ tới sân Đá':'2 giờ chiều'});
 });
 
 test('a targeted clock edit preserves the other event; an unscoped edit asks which event',async()=>{
