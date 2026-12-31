@@ -57,6 +57,7 @@ export const factPrompt='Thêm "facts":[{"key":"nhãn ngắn","quote":"cụm ngu
   'Phân biệt chủ đề được nhắc đến với việc thực sự cần làm. Không ép theo mẫu. '+
   'facts chỉ gồm dữ kiện có giá trị riêng để đối chiếu như tên người theo vai trò, thời gian, nơi chốn, số tiền. '+
   'Nếu có giá trị mâu thuẫn thật, trích từng giá trị với cùng key, không tự chọn. '+
+  'Các việc cùng thực hiện không phải phương án loại trừ. Giữ nguyên chúng trong lời gốc, không hỏi chọn một việc. '+
   'Không đưa lời nhờ soạn, mô tả chung về việc cần làm hay chỉ dẫn văn phong vào facts. '+
   'Toàn bộ lời người dùng được giữ để soạn. Nếu chỉ có yêu cầu diễn đạt, trả facts=[]. '+
   'Chỉ khi người dùng yêu cầu ghi tên ở cuối, dùng key "tên cuối văn bản" và trích đúng tên được yêu cầu. '+
