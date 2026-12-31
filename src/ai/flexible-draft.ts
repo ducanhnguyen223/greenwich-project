@@ -24,6 +24,8 @@ const system='Soạn văn bản tiếng Việt hoàn chỉnh cho người nhận
   'Không tự thêm mục đích, địa chỉ liên hệ, lợi ích hay mô tả cho sinh động. Nếu chỉ được yêu cầu viết ngắn, một câu đủ ý là đủ. '+
   'Chỉ đặt tên cuối thành đoạn riêng nếu messages yêu cầu. signOff chỉ là gợi ý, không ký thay. '+
   'Phân biệt người đọc, người nhận vật và người làm từng việc. Không lấy người hưởng lợi làm người viết. '+
+  'Giữ nguyên cụm danh từ chỉ tập thể cả ở chủ ngữ lẫn lời gọi. Không bỏ từ chỉ tập thể trước tên riêng. '+
+  'Khi chưa có đại từ người viết, lược chủ ngữ, không tự xưng hay thêm đại từ ở cuối lời nhờ. '+
   'Khi chưa rõ chủ thể, giữ cách nói trung tính, không thêm chủ ngữ hay biến câu thành lệnh. Khi đã rõ chủ thể, viết thẳng ai làm gì, '+
   'dùng nguyên chủ ngữ và động từ của câu làm rõ. Không viết “hẹn + người nhận + động từ” khi người viết thực hiện việc đó. '+
   'Nếu vẫn chưa rõ ai thực hiện lời hẹn, giữ “hẹn” liền với hành động. Tách lời gọi bằng dấu phẩy. '+
@@ -38,13 +40,22 @@ const markers=(s:string)=>s.toLowerCase().match(/\d+(?:[.,:/-]\d+)*|không|chưa
 const editSuggestion=z.strictObject({merge:z.tuple([z.number().int().nonnegative(),text]).nullable()});
 const verdict=z.strictObject({equivalent:z.boolean(),issues:z.array(text).max(12),quote:text.optional(),cut:z.literal(true).optional(),
   evidence:z.array(z.array(z.number().int().nonnegative()).min(1).max(32)).max(128)});
-// Repeating a beneficiary is not evidence of who speaks.
-function promotedRecipient(source:string,paragraphs:string[]){
+function changedRole(source:string,paragraphs:string[]){
   const original=' '+words(source).join(' ')+' ';
+  const prefixes=(name:string)=>original.split(' '+words(name).join(' ')+' ').slice(0,-1);
   return paragraphs.some(p=>{
-    const speaker=/^([\p{L}\p{M}\d -]{1,100}?) (?:xin|trân trọng|chân thành|cảm ơn|kính gửi|kính mời) /iu.exec(p.normalize('NFC'))?.[1];
+    const line=p.normalize('NFC').trim();
+    // A shared name alone is inconclusive if the source also names an individual.
+    const reader=/^([\p{L}\p{M}\d -]{1,100}?) ơi(?=[\s,!.?]|$)/iu.exec(line)?.[1] ??
+      /^(?:(?:[Kk]ính )?[Gg]ửi )?(\p{Lu}[\p{L}\p{M}-]*(?: \p{Lu}[\p{L}\p{M}-]*)*)(?=[\s,:.!?]|$)/u.exec(line)?.[1];
+    if(reader && /^\p{Lu}/u.test(reader) && source.normalize('NFC').includes(reader)){
+      const uses=prefixes(reader);
+      if(uses.length && uses.every(s=>/(?:^| )(?:nhóm|đội|lớp|tổ|câu lạc bộ)$/u.test(s)))return true;
+    }
+    // Repeating a beneficiary is not evidence of who speaks.
+    const speaker=/^([\p{L}\p{M}\d -]{1,100}?) (?:xin|trân trọng|chân thành|cảm ơn|kính gửi|kính mời) /iu.exec(line)?.[1];
     if(!speaker)return false;
-    const mentions=original.split(' '+words(speaker).join(' ')+' ').slice(0,-1);
+    const mentions=prefixes(speaker);
     return mentions.length>0 && mentions.every(before=>/(?:^| )(?:cho|tới|tặng|giúp)$/u.test(before) &&
       !(/^(?:tôi|mình|chúng tôi|chúng mình|em|chúng em|con|cháu)$/iu.test(speaker) && before.endsWith(' giúp')));
   });
@@ -115,7 +126,7 @@ async function checkMeaning(provider:AiProvider,messages:string[],blocks:string[
   const sources=messages.flatMap(sentences);
   const paragraphs=blocks.flatMap(sentences);
   if(paragraphs.length>128)return mismatch();
-  if(promotedRecipient(messages.join('\n'),paragraphs))return mismatch('roles');
+  if(changedRole(messages.join('\n'),paragraphs))return mismatch('roles');
   if(signOff && blocks.at(-1)?.split('\n').at(-1)?.trim().normalize('NFC')!==signOff.normalize('NFC'))
     return mismatch('signature');
   const stated=sources.map(introduction).filter(s=>s!==undefined);
@@ -163,6 +174,7 @@ async function checkMeaning(provider:AiProvider,messages:string[],blocks:string[
       'Đối chiếu cả cách tự xưng. Tách rõ người viết, người nhận và người hưởng lợi. Người hưởng lợi không mặc nhiên là người viết thư. '+
       'Nếu được yêu cầu tự giới thiệu, phải có đúng tên và cách xưng của người viết. Nếu chỉ là ngữ cảnh thì không bắt buộc nhắc tên. '+
       'Kiểm tra chiều giao nhận và người thực hiện riêng cho từng việc. Người nhận vật có thể làm việc khác ở câu sau. '+
+      'Nếu biến người nhận tập thể thành một cá nhân cùng tên, báo roles. '+
       'Nếu nguồn không nói rõ, chấp nhận câu trung tính lược chủ ngữ nhưng không chấp nhận tự gán vai. '+
       'Cho phép đổi văn phong, lời chào và kết thư không thêm dữ kiện. Không chắc thì từ chối. '+
       'Khi đạt, chỉ trả đúng ba trường JSON: equivalent (boolean), issues (mảng chuỗi), evidence (mảng các mảng chỉ số). '+
@@ -400,7 +412,7 @@ export async function editParagraph(draft:FlexibleDraft,edit:{index:number;conte
   }
   try{checked(JSON.stringify({paragraphs}),facts.source,facts.title);}
   catch{return;}
-  if(!provider && promotedRecipient(facts.source,paragraphs))return;
+  if(!provider && changedRole(facts.source,paragraphs))return;
   if(provider && await checkMeaning(provider,facts.messages,paragraphs,facts.signOff))return;
   const content={...draft,blocks};
   return {...content,draft_digest:draftContentDigest(content)};

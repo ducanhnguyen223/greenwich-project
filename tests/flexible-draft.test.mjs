@@ -277,6 +277,33 @@ test('a first-person writing request does not make the speaker a beneficiary',as
   assert.equal((await post({context,request_digest},path)).status,'review_required');
 });
 
+test('a collective is not an individual addressee even when the reviewer agrees',async t=>{
+  const context={title:'Lời nhắc',turns:['Nhắc nhóm Hoa Mai mang theo bìa cứng.']};
+  let line='Hoa Mai ơi, nhớ mang bìa cứng nhé.',reviews=0;
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[line]}),()=>{reviews++;return true;}));
+  const write=async()=>{
+    const {request_digest}=await post({context,confirm:true});
+    return post({context,request_digest},path);
+  };
+  for(line of ['Hoa Mai ơi, nhớ mang bìa cứng nhé.','Gửi Hoa Mai,','Nhớ mang bìa cứng. Hoa Mai ơi!',
+    'Hoa Mai nhớ mang bìa cứng nhé.','Hoa Mai, mang theo bìa cứng.']){
+    assert.deepEqual(await write(),{code:422,status:'semantic_mismatch',reason:'roles'});
+  }
+  context.turns=['Viết lời nhắn cho đội Đá chuyển tài liệu.'];
+  line='Đá ơi, nhớ chuyển tài liệu.'.normalize('NFD');
+  assert.equal((await write()).reason,'roles');
+  assert.equal(reviews,0);
+  for(line of ['Đội Đá ơi, nhớ chuyển tài liệu.','Nhớ chuyển tài liệu nhé.']){
+    assert.equal((await write()).status,'review_required');
+  }
+  context.turns=['Nhắn chị Đá chuyển tài liệu cho đội Đá.'];
+  line='Đá ơi, nhớ chuyển tài liệu cho đội Đá.';
+  assert.equal((await write()).status,'review_required');
+  context.turns=['Nhắn một người trong nhóm bạn chuyển tài liệu.'];
+  line='Bạn chuyển tài liệu nhé.';
+  assert.equal((await write()).status,'review_required');
+});
+
 test('a beneficiary mentioned twice is not a writer even outside a letter',async t=>{
   const context={title:'Lời cảm ơn',turns:['Cảm ơn chị Nga đã tặng sách cho tổ Mơ và gửi tranh cho tổ Mơ.']};
   const line='Tổ Mơ xin cảm ơn chị Nga đã tặng sách và gửi tranh cho tổ Mơ.';
