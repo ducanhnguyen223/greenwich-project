@@ -179,6 +179,108 @@ test('a separate writing instruction does not force a negation into the letter o
   assert.equal(reviews,1);
 });
 
+test('omit the writer line on request, not a negative fact or a required signature',async t=>{
+  const opening='Viết thư mời cô Huệ tới đọc sách. Không thu phí. ';
+  const context={title:'Thư mời',turns:[]};
+  const body='Mời cô Huệ tới đọc sách. Không thu phí.';
+  const lines=['Kính gửi cô Huệ,',body,'Trân trọng.'];
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:lines}),()=>true));
+  const write=async instruction=>{
+    context.turns=[opening+instruction];
+    const {request_digest}=await post({context,confirm:true});
+    return post({context,request_digest},path);
+  };
+  for(const instruction of ['Không ghi tên người gửi.','Không cần ký tên cuối thư nhé.',
+    'Ngắn thôi, không ký tên.','Viết gọn, để trống phần tên người viết.']){
+    assert.deepEqual((await write(instruction)).draft?.blocks.map(b=>b.text),lines,instruction);
+  }
+  for(const fact of ['Không ghi tên người gửi lên bì thư.','Không ký tên thay người khác.']){
+    assert.equal((await write(fact)).errors[0].code,'draft_markers');
+  }
+  lines[1]=body.replace('Không thu','Thu');
+  assert.equal((await write('Không ghi tên người gửi.')).errors[0].code,'draft_markers');
+  lines[1]=body;
+  for(const extra of ['Mai Anh','[Họ tên]','…','___','Người gửi:']){
+    lines[3]=extra;
+    assert.equal((await write('Để trống phần tên người viết.')).draft,undefined,extra);
+  }
+  lines.pop();
+  lines[2]='Trân trọng,\nHải Yến';
+  assert.equal((await write('Không ghi tên người gửi.')).reason,'speaker');
+  lines[2]='Trân trọng.';
+  context.title='Nội quy';
+  context.turns=['Nội quy: Ghi mã số vào phiếu. Không ký tên.'];
+  const {request_digest}=await post({context,confirm:true});
+  lines.splice(0,3,'Ghi mã số vào phiếu.');
+  assert.equal((await post({context,request_digest},path)).errors?.[0].code,'draft_markers');
+  lines.push('Không ký tên.');
+  assert.equal((await post({context,request_digest},path)).status,'review_required');
+  context.turns=['Nội quy: Ghi mã số vào phiếu. Không ghi tên người gửi.'];
+  const confirmed=await post({context,confirm:true});
+  lines.pop();
+  assert.equal((await post({context,request_digest:confirmed.request_digest},path)).errors?.[0].code,'draft_markers');
+});
+
+test('a writerless draft can retry a mistaken beneficiary once, then needs fresh review',async t=>{
+  const context={title:'Thư cảm ơn',turns:['Viết thư cảm ơn cô Đào vì đã tặng giấy cho tổ Sao. Không ghi tên người gửi.']};
+  const wrong=['Kính gửi cô Đào,','Tổ Sao xin cảm ơn cô Đào vì đã tặng giấy cho tổ Sao.','Trân trọng.'];
+  const neutral=[wrong[0],'Xin cảm ơn cô Đào vì đã tặng giấy cho tổ Sao.',wrong[2]];
+  let revised=neutral,review={equivalent:true,issues:[],evidence:[[0],[0],[0]]};
+  const calls=[];
+  const post=await client(t,{generate:async({input})=>{
+    const data=JSON.parse(input);
+    calls.push(data);
+    return JSON.stringify(data.sources?review:{paragraphs:data.previous?revised:wrong});
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>{calls.length=0;return post({context,request_digest},path);};
+  assert.deepEqual((await write()).draft?.blocks.map(b=>b.text),neutral);
+  assert.deepEqual(calls[2].paragraphs,neutral);
+  assert.deepEqual(calls[2].sources,['Viết thư cảm ơn cô Đào vì đã tặng giấy cho tổ Sao.']);
+  review={equivalent:false,issues:['omission'],evidence:[]};
+  assert.equal((await write()).reason,'omission');
+  assert.equal(calls.length,3);
+  for(revised of [wrong,[wrong[0],'Xin cảm ơn cô Đào.',wrong[2]]]){
+    assert.equal((await write()).reason,'roles');
+    assert.equal(calls.length,2);
+  }
+});
+
+test('a request cannot invent a self-reference from the reader’s title',async t=>{
+  const context={title:'Tin nhắn',turns:['Nhắn chị Hòa chuyển bản tin cho tổ Lá.']};
+  let line='Chị Hòa ơi, chị chuyển bản tin cho tổ Lá giúp em nhé.';
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[line]}),()=>true));
+  const write=async()=>{
+    const {request_digest}=await post({context,confirm:true});
+    return post({context,request_digest},path);
+  };
+  assert.deepEqual(await write(),{code:422,status:'semantic_mismatch',reason:'speaker'});
+  context.turns=['Em nhờ chị Hòa chuyển bản tin cho tổ Lá.'];
+  assert.equal((await write()).status,'review_required');
+  context.turns=['Tôi nhờ chị Hòa chuyển bản tin cho tổ Lá.'];
+  assert.equal((await write()).reason,'speaker');
+  line='Chị Hòa ơi, chị chuyển bản tin cho tổ Lá giúp tôi nhé.';
+  assert.equal((await write()).status,'review_required');
+  line='Chị Hòa ơi, chị chuyển bản tin cho tổ Lá nhé.';
+  assert.equal((await write()).status,'review_required');
+});
+
+test('letter paragraphs separated by line breaks face the same validation as separate blocks',async t=>{
+  const context={title:'Thư cảm ơn',turns:['Viết thư cảm ơn nhóm Cau đã trồng cây.']};
+  const body='Cảm ơn nhóm Cau đã trồng cây.';
+  let line='Kính gửi nhóm Cau,\r\n\r\n'+body+'\nTrân trọng.';
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[line]}),()=>true));
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  assert.deepEqual((await write()).draft?.blocks.map(b=>b.text),['Kính gửi nhóm Cau,',body,'Trân trọng.']);
+  line='Kính gửi nhóm Cau,\n\nTrân trọng.';
+  assert.equal((await write()).errors[0].code,'draft_structure');
+  line='Kính gửi nhóm Khác,\n'+body+'\nTrân trọng.';
+  assert.equal((await write()).errors[0].code,'draft_recipient');
+  line=Array.from({length:13},(_,i)=>body+'x'.repeat(i)).join('\n');
+  assert.equal((await write()).errors[0].code,'draft_format');
+});
+
 test('letter layout depends on a salutation, not incidental mentions of sending',async t=>{
   const context={title:'Thư mời',turns:['Soạn thư mời dự triển lãm tại sân Gốm.','Bỏ dòng kính gửi nhé.']};
   const body='Trân trọng mời dự triển lãm tại sân Gốm.';
