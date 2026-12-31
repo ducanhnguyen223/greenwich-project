@@ -8,6 +8,50 @@ const hour=(event,quote)=>({key:'time',quote,event});
 const notice=facts=>ai({type:'document',title:'Thông báo',quotes:[],facts});
 const update=facts=>ai({type:'update',facts});
 
+test('one label can describe two contributions together without forcing a choice',async()=>{
+  const parts=['tặng truyện cho lớp Nắng','chuẩn bị bút màu cho lớp Nắng'];
+  const facts=parts.map(quote=>({key:'việc đã làm',quote}));
+  const both=parts.join(' và ');
+  const prompt='Viết lời cảm ơn cô Lý vì đã '+both+'.';
+  const first=await intake({prompt},ai({type:'document',title:'Lời cảm ơn',quotes:[],facts:facts.toReversed()}));
+  assert.equal(first.next,'confirm');
+  assert.deepEqual(first.details,{'việc đã làm':both});
+  const {request_digest}=await intake({context:first.context,confirm:true});
+  const body='Cảm ơn cô Lý vì đã '+both+'.';
+  const result=await flexibleDraft({context:first.context,request_digest},{generate:async({input})=>{
+    const data=JSON.parse(input);
+    if(data.sources)return JSON.stringify({equivalent:true,issues:[],evidence:[[0]]});
+    assert.deepEqual(data.messages,[prompt]);
+    return JSON.stringify({paragraphs:[body]});
+  }});
+  assert.equal(result.draft.blocks[0].text,body);
+  const start=await intake({prompt:'Nhắn mọi người mang theo dụng cụ.'},notice([]));
+  const message='Nhớ mang theo kéo nhỏ và băng giấy.';
+  const next=await intake({context:start.context,message},update(['kéo nhỏ','băng giấy'].map(quote=>({key:'vật dụng',quote}))));
+  assert.equal(next.next,'confirm');
+  assert.equal(next.details['vật dụng'],'kéo nhỏ và băng giấy');
+  assert.deepEqual(next.context.turns,[start.context.turns[0],message]);
+  assert.equal((await intake({context:next.context,confirm:true})).next,'confirmed');
+});
+
+test('alternatives and scalar conflicts still require an explicit choice',async()=>{
+  for(const [key,a,b,lead,join] of [
+    ['vật dụng','kéo nhỏ','băng giấy','Mang theo','hoặc'],
+    ['vật dụng','bút chì','bút mực','Chọn một trong hai loại','và'],
+    ['room','sân Đá','sân Mây','Gặp tại','và'],
+    ['địa điểm','quầy Trúc','quầy Sen','Hẹn ở','và'],
+    ['số lượng','10 hộp','15 hộp','Số lượng ghi là','và'],
+    ['tên cuối văn bản','Mai Ly','Mai Hương','Ký tên','và'],
+    ['time','8 giờ sáng','9 giờ sáng','Tới lúc','và']
+  ]){
+    const prompt=[lead,a,join,b].join(' ')+'.';
+    const r=await intake({prompt},notice([a,b].map(quote=>({key,quote}))));
+    assert.equal(r.next,'choose',prompt);
+    assert.deepEqual(r.options,[a,b]);
+    assert.equal((await intake({context:r.context,confirm:true})).status,'invalid_input');
+  }
+});
+
 test('an inferred heading alone cannot make a time choice into a meeting',async()=>{
   const provider=ai({type:'document',title:'Thông báo họp',quotes:[],facts:[]});
   const a=await intake({prompt:'Nhắn nhóm Cam tới nhà văn hóa lúc 14 giờ hoặc 15 giờ.'},provider);

@@ -305,6 +305,20 @@ function conversation(context:Context,confirm=false) {
         if(day)remember('date',day[1]);
       }else remember(key,quote);
     }
+    // Keep a literal conjunction in free prose; never join guesses across turns or scalar slots.
+    if(canGroup && analysis && !/(?:^|\s)(?:chọn|giữa|hoặc|hay|một trong|phân vân|thay vì|không phải)(?=\s)|\?/u.test(normalized)){
+      for(const [key,items] of values){
+        if(items.length!==2 || Object.hasOwn(labels,key) ||
+           /^(?:giờ|ngày|thời gian|địa điểm|tên cuối văn bản)(?: |$)/iu.test(key))continue;
+        const positions=items.map(s=>turn.indexOf(s));
+        if(!items.every((s,i)=>!/\d/u.test(s) && positions[i]>=0 && positions[i]===turn.lastIndexOf(s) &&
+           analysis.facts.some(f=>f.key===key && f.quote===s)))continue;
+        const [a,b]=positions[0]<positions[1]?items:[items[1],items[0]];
+        const phrase=turn.slice(turn.indexOf(a),turn.indexOf(b)+b.length);
+        if(/^[ \t]+và[ \t]+$/iu.test(phrase.slice(a.length,-b.length)) && text.safeParse(phrase).success)
+          values.set(key,[phrase]);
+      }
+    }
     for(const {clock,action:phrase} of appointments){
       const action=phrase && (eventName(phrase)??phrase);
       // Two annotations of one mention are not two competing appointments.
