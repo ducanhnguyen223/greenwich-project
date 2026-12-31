@@ -246,6 +246,29 @@ test('a writerless draft can retry a mistaken beneficiary once, then needs fresh
   }
 });
 
+test('receiving a gift does not authorize speaking on behalf of its recipient',async t=>{
+  const context={title:'Thư cảm ơn',turns:[]};
+  const request='Soạn thư cảm ơn chị Hạ đã tặng bút cho đội Lá.';
+  const body='cảm ơn chị Hạ đã tặng bút cho đội Lá.';
+  let line;
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[line,'Trân trọng.']}),()=>true));
+  const write=async prompt=>{
+    context.turns=[prompt];
+    const {request_digest}=await post({context,confirm:true});
+    return post({context,request_digest},path);
+  };
+  for(const claim of ['Thay mặt đội Lá','Nhân danh đội Lá','Tôi đại diện cho đội Lá']){
+    line=claim+', '+body;
+    assert.equal((await write(request)).reason,'roles');
+    assert.equal((await write(claim+'. '+request)).status,'review_required');
+    assert.equal((await write(claim.replace('Lá','Sen')+'. '+request)).reason,'roles');
+  }
+  line='Thay mặt đội Lá xin '+body;
+  assert.equal((await write('Đừng thay mặt đội Lá. '+request)).reason,'roles');
+  line='Xin '+body;
+  assert.equal((await write(request)).status,'review_required');
+});
+
 test('a request cannot invent a self-reference from the reader’s title',async t=>{
   const context={title:'Tin nhắn',turns:['Nhắn chị Hòa chuyển bản tin cho tổ Lá.']};
   let line='Chị Hòa ơi, chị chuyển bản tin cho tổ Lá giúp em nhé.';
