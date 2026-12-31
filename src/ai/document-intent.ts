@@ -136,6 +136,12 @@ export function softwareRequest(input:string) {
   return 'software';
 }
 
+// A location alone is not evidence of a scheduled event.
+export function mentionsMeeting(input:string){
+  const text=input.normalize('NFC').replace(/(?<!\p{L})phòng\s+họp(?!\p{L})/giu,' ');
+  return /(?<!\p{L})họp(?!\p{L})/iu.test(text);
+}
+
 // Limited offline vocabulary, not a list of allowed document types.
 // Preserve original clauses as evidence; never infer a term, date or fee from them.
 export function localIntent(request:string) {
@@ -143,7 +149,7 @@ export function localIntent(request:string) {
   if (/không (?:cần|muốn|soạn|viết)|không phải (?!thiết bị|phòng |ngày |lúc )/iu.test(s)) return;
   // A handover's purpose is evidence for the draft, not a second document request.
   const subject=s.replace(/(bàn giao[^.;!?]*?) (?:để|nhằm|phục vụ) [^.;!?]*/giu,'$1');
-  const meeting=/họp/iu.test(subject);
+  const meeting=mentionsMeeting(subject);
   const template=selectTemplate(s);
   const named=explicitTitle(s);
   if(named)return {type:'document' as const,title:named,quotes:[request.slice(request.indexOf(':')+1).trim()].filter(Boolean),analysis:undefined};

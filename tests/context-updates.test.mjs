@@ -65,6 +65,32 @@ test('an inferred heading alone cannot make a time choice into a meeting',async(
   assert.equal((await intake({context:meeting.context,pick:'14 giờ'})).next,'clarify');
 });
 
+test('a meeting room is a place, not a reason to collapse separate tasks into one meeting',async()=>{
+  const prompt='Thông báo chuyển sách tới phòng họp A lúc 8 giờ và nhận lại sách tại phòng họp B lúc 16 giờ.';
+  const facts=[hour('chuyển sách','8 giờ'),hour('nhận lại sách','16 giờ'),
+    ...['phòng họp A','phòng họp B'].map(quote=>({key:'room',quote}))];
+  const a=await intake({prompt},notice(facts));
+  assert.equal(a.next,'confirm');
+  assert.deepEqual(a.details,{'Giờ chuyển sách':'8 giờ','Giờ nhận lại sách':'16 giờ',
+    'Địa điểm chuyển sách':'phòng họp A','Địa điểm nhận lại sách':'phòng họp B'});
+  const {request_digest}=await intake({context:a.context,confirm:true});
+  assert.ok(request_digest);
+  const choice=await intake({prompt:'Nhắn mang sách tới phòng họp A lúc 8 giờ hoặc 9 giờ.'},notice([]));
+  assert.equal(choice.next,'choose');
+  assert.doesNotMatch(choice.question,/họp/u);
+});
+
+test('a notice about a room needs no meeting date, but a meeting in that room still does',async()=>{
+  const notice=await intake({prompt:'Thông báo: Phòng họp A tạm đóng cửa.'.normalize('NFD')});
+  assert.equal(notice.next,'confirm');
+  assert.deepEqual(notice.plan.missing,[]);
+  assert.equal((await intake({prompt:'Thông báo sửa đèn phòng họp A.'})).title,'Thông báo');
+  const meeting=await intake({prompt:'Mời cả đội họp ở phòng họp B lúc 9 giờ.'});
+  assert.equal(meeting.next,'clarify');
+  assert.deepEqual(meeting.plan.missing,['ngày họp']);
+  assert.equal(meeting.details.room,'phòng họp B');
+});
+
 test('a genre word inside a follow-up is not a topic switch; a real switch remains isolated',async()=>{
   const prompt='Nhắn tổ Đào mang mẫu tới xưởng lúc 8 giờ sáng thứ tư.';
   const message='Nhớ thông báo cả việc nhận lại mẫu lúc 4 giờ chiều cùng ngày.';

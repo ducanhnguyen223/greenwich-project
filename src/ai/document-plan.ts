@@ -1,7 +1,7 @@
 import {conversationDate,handoverDateSchema} from '../handover-date.ts';
 import {selectTemplate} from '../controlled-templates.ts';
 import {templateEvidence} from './evidence.ts';
-import type {Annotation} from './document-intent.ts';
+import {mentionsMeeting,type Annotation} from './document-intent.ts';
 
 export type UserContext={title:string,turns:(string|{pick:string})[],annotations?:Annotation[]};
 
@@ -22,7 +22,7 @@ export function documentPlan(context:UserContext,details:Record<string,string>,u
     /(?:xin|muốn) nghỉ(?: phép)?(?: vào)? ngày $/iu.test(input.slice(0,dates[0].index)) &&
     /^(?:[.,;!\n]| vì | do | gửi |$)/iu.test(input.slice(dates[0].index+dates[0][0].length))
     ? dates[0][0] : undefined;
-  const scheduled=/họp/iu.test(messages[0]?.normalize('NFC')??'') && /mời|thông báo/iu.test(subject) &&
+  const scheduled=mentionsMeeting(messages[0]??'') && /mời|thông báo/iu.test(subject) &&
     !/biên bản/iu.test(context.title) && !/(?:không|hủy|hoãn) (?:cuộc )?họp/iu.test(subject);
   const controlled=!!selected || !!suggestions?.some(a=>a.plan?.sourceRequired) ||
     /hợp đồng|bàn giao (?:thiết bị|tài sản)|nghĩa vụ|bồi thường|cam kết|căn cứ pháp lý|viện dẫn|điều khoản|nghị định/iu.test(context.title+'\n'+input);
