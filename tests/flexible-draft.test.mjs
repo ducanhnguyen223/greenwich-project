@@ -16,6 +16,57 @@ async function client(t,provider){
   };
 }
 const path='documents/drafts';
+test('a grounded sending instruction is not a greeting; invented readers remain blocked',async t=>{
+  const context={title:'Lời nhắc',turns:['Nhắc đội Mầm gửi bản thu cho cô Hoa vào 8 giờ sáng.']};
+  let line='Gửi bản thu cho cô Hoa lúc 8 giờ sáng.',reviews=0;
+  const post=await client(t,simulatedReview(()=>JSON.stringify({paragraphs:[line]}),()=>{reviews++;return true;}));
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>post({context,request_digest},path);
+  assert.equal((await write()).draft?.blocks[0].text,line);
+  line='Gửi bản thu cho cô Hoa. Thời gian: 8 giờ sáng.';
+  assert.equal((await write()).draft?.blocks[0].text,line);
+  for(line of ['Gửi đội Khác,','Gửi đội Khác lúc 8 giờ sáng.','Gửi bản thu cho cô Lan lúc 8 giờ sáng.',
+    'Kính gửi đội Khác,','Gửi đội Khác, gửi bản thu cho cô Hoa lúc 8 giờ sáng.']){
+    assert.equal((await write()).errors?.[0].code,'draft_recipient',line);
+  }
+  assert.equal(reviews,2);
+});
+
+test('repair one grounded omission without accepting invented or already present reviewer text',async t=>{
+  const context={title:'Thông báo',turns:['Nhắc mang tranh tới sân Mai lúc 8 giờ.','Nhận lại tranh ở quầy Lá lúc 16 giờ.']};
+  const short=['Mang tranh tới sân Mai lúc 8 giờ.','Nhận lại tranh lúc 16 giờ.'];
+  const complete=[short[0],context.turns[1]];
+  const refusal={equivalent:false,issues:['omission'],evidence:[],quote:'ở quầy Lá'};
+  const calls=[];
+  let issue=refusal,replacement=complete,last={equivalent:true,issues:[],evidence:[[0],[1]]};
+  const post=await client(t,{generate:async({input})=>{
+    calls.push(JSON.parse(input));
+    return JSON.stringify([{paragraphs:short},{merge:null},issue,{paragraphs:replacement},last][calls.length-1]);
+  }});
+  const {request_digest}=await post({context,confirm:true});
+  const write=()=>{calls.length=0;return post({context,request_digest},path);};
+  assert.deepEqual((await write()).draft?.blocks.map(b=>b.text),complete);
+  assert.equal(calls[3].missing,refusal.quote);
+  assert.deepEqual(calls[4],{sources:context.turns,paragraphs:complete});
+  last={equivalent:true,issues:[],evidence:[[0],[0,1]]};
+  replacement=['Mang tranh tới sân Mai ở quầy Lá lúc 8 giờ.',short[1]];
+  assert.equal((await write()).reason,'evidence');
+  replacement=complete;
+  last={equivalent:false,issues:['roles'],evidence:[]};
+  assert.equal((await write()).reason,'roles');
+  assert.equal(calls.length,5);
+  for(replacement of [short,[short[0],'Nhận lại tranh ở quầy Lá lúc 17 giờ.'],[short[0],'Nhận lại tranh ở quầy Lạ lúc 16 giờ.']]){
+    assert.equal((await write()).status,'semantic_mismatch');
+    assert.equal(calls.length,4);
+  }
+  for(issue of [{...refusal,quote:'người ký mới'},{...refusal,quote:'sân Mai'},{...refusal,issues:['omission','roles']}]){
+    const result=await write();
+    assert.equal(result.status,'semantic_mismatch');
+    assert.doesNotMatch(JSON.stringify(result),/người ký|quầy|sân Mai/);
+    assert.equal(calls.length,3);
+  }
+});
+
 test('repair instructions echoed to the reader once and review the new draft against the original turns',async t=>{
   const turns=['Nhắn tổ Tràm nộp ảnh lúc 8 giờ.','Nhớ thông báo cả việc lấy ảnh lúc 16 giờ. Không mang khung.'];
   const context={title:'Lời nhắn',turns};
